@@ -1,6 +1,6 @@
 // 合成预览页（阶段2 遮挡）：把 comp-view.js 的渲染器接到三页签上。
 // 三个页签：新建（选对位结果 + 动作）→ 运行（打包/读数/日志）→ 查看（实时合成画面）。
-import { createCompViewer } from "/comp-view.js?v=32";
+import { createCompViewer } from "/comp-view.js?v=33";
 
 var $ = function (id) { return document.getElementById(id); };
 function txt(el, s) { if (el) { el.textContent = s; } }

@@ -46,6 +46,103 @@ const SPLAT_FS = [
   "}"
 ].join("\n");
 
+/* ---------------------------------------------------------------------------
+   各向异性 3DGS 光栅器（ROADMAP-LOCAL §11 R1）
+   同一份 32 字节/高斯的记录（位置 f32×3 · 尺度 f32×3 · 四元数 int8×4 · RGB u8×3 ·
+   不透明度 u8），之前在这里被压成「平均半径圆点」。这段把 /splat 的 EWA 投影原样
+   搬进 three.js：数据走 4 张浮点纹理，每帧只重传排序表；material.transparent=true
+   落在 three 的透明队列里（几何 z-prepass 与人物之后），depthTest 开、depthWrite 关。
+   --------------------------------------------------------------------------- */
+const GS_W = 2048;
+const GS_BINS = 768;
+
+const GS_VS = [
+  "precision highp float;",
+  "precision highp int;",
+  "uniform vec2 uScreen;",
+  "uniform vec2 uFocal;",
+  "uniform int uW;",
+  "uniform int uFlat;",
+  "uniform highp sampler2D uPos;",
+  "uniform highp sampler2D uScl;",
+  "uniform highp sampler2D uRot;",
+  "uniform highp sampler2D uCol;",
+  "uniform highp sampler2D uOrder;",
+  "out vec4 vColor;",
+  "out vec2 vCorner;",
+  "void main() {",
+  "  int oid = gl_InstanceID;",
+  "  int idx = int(texelFetch(uOrder, ivec2(oid % uW, oid / uW), 0).r + 0.5);",
+  "  ivec2 tc = ivec2(idx % uW, idx / uW);",
+  "  vec4 P = texelFetch(uPos, tc, 0);",
+  "  vec3 S = texelFetch(uScl, tc, 0).xyz;",
+  "  vec4 Q = texelFetch(uRot, tc, 0);",
+  "  vec4 C = texelFetch(uCol, tc, 0);",
+  "  vec4 mv = viewMatrix * vec4(P.xyz, 1.0);",
+  "  float z = -mv.z;",
+  "  if (z < 0.05) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vColor = vec4(0.0); vCorner = vec2(0.0); return; }",
+  "  float w = Q.x, x = Q.y, y = Q.z, zz = Q.w;",
+  "  if (uFlat == 2) { w = Q.w; x = Q.x; y = Q.y; zz = Q.z; }",
+  // mat3 的参数是「列」，四元数转矩阵要按列写（与 /splat 相同的写法）
+  "  mat3 R = mat3(",
+  "    1.0 - 2.0 * (y * y + zz * zz), 2.0 * (x * y + w * zz), 2.0 * (x * zz - w * y),",
+  "    2.0 * (x * y - w * zz), 1.0 - 2.0 * (x * x + zz * zz), 2.0 * (y * zz + w * x),",
+  "    2.0 * (x * zz + w * y), 2.0 * (y * zz - w * x), 1.0 - 2.0 * (x * x + y * y));",
+  "  mat3 M = R * mat3(max(S.x, 1e-6), 0.0, 0.0, 0.0, max(S.y, 1e-6), 0.0, 0.0, 0.0, max(S.z, 1e-6));",
+  "  mat3 sig = M * transpose(M);",
+  "  float invZ = 1.0 / z;",
+  "  mat3 J = mat3(uFocal.x * invZ, 0.0, 0.0,",
+  "                0.0, uFocal.y * invZ, 0.0,",
+  "                -uFocal.x * mv.x * invZ * invZ, -uFocal.y * mv.y * invZ * invZ, 0.0);",
+  "  mat3 W = mat3(viewMatrix);",
+  "  mat3 T = J * W * sig * transpose(W) * transpose(J);",
+  "  float a = T[0][0] + 0.3;",
+  "  float b = T[1][0];",
+  "  float d = T[1][1] + 0.3;",
+  "  float mid = 0.5 * (a + d);",
+  "  float diff = 0.5 * (a - d);",
+  "  float disc = sqrt(max(diff * diff + b * b, 0.0));",
+  "  float l1 = mid + disc, l2 = mid - disc;",
+  "  vec2 v1 = (abs(b) > 1e-7) ? normalize(vec2(l1 - d, b)) : ((a >= d) ? vec2(1.0, 0.0) : vec2(0.0, 1.0));",
+  "  vec2 v2 = vec2(-v1.y, v1.x);",
+  "  float rmax = 0.16 * min(uScreen.x, uScreen.y);",
+  "  float r1r = 3.0 * sqrt(max(l1, 0.0));",
+  "  float r2r = 3.0 * sqrt(max(l2, 0.0));",
+  "  float r1 = clamp(r1r, 0.6, rmax);",
+  "  float r2 = clamp(r2r, 0.6, rmax);",
+  // 屏幕半径被 rmax 截断时按面积比补回透明度（否则一颗「墙」会变成一块实心灰片）
+  "  float areaRaw = max(r1r * r2r, 1e-3);",
+  "  float areaCut = r1 * r2;",
+  "  float keep = clamp(areaCut / areaRaw, 0.0, 1.0);",
+  "  vec2 c;",
+  "  if (gl_VertexID == 0) c = vec2(-1.0, -1.0);",
+  "  else if (gl_VertexID == 1) c = vec2(1.0, -1.0);",
+  "  else if (gl_VertexID == 2) c = vec2(-1.0, 1.0);",
+  "  else if (gl_VertexID == 3) c = vec2(-1.0, 1.0);",
+  "  else if (gl_VertexID == 4) c = vec2(1.0, -1.0);",
+  "  else c = vec2(1.0, 1.0);",
+  "  vec4 clip = projectionMatrix * mv;",
+  "  vec2 ndc = clip.xy / clip.w;",
+  "  vec2 px = ndc * 0.5 * uScreen + c.x * r1 * v1 + c.y * r2 * v2;",
+  "  gl_Position = vec4(px / (0.5 * uScreen) * clip.w, clip.z, clip.w);",
+  "  vColor = vec4(C.rgb, P.a * mix(1.0, keep, 0.92));",
+  "  vCorner = c;",
+  "}"
+].join("\n");
+
+const GS_FS = [
+  "precision highp float;",
+  "in vec4 vColor;",
+  "in vec2 vCorner;",
+  "out vec4 outColor;",
+  "void main() {",
+  "  float r2 = dot(vCorner, vCorner);",
+  "  float alpha = vColor.a * exp(-4.5 * r2);",
+  "  if (alpha < 0.010) discard;",
+  "  outColor = vec4(vColor.rgb, alpha);",
+  "}"
+].join("\n");
+
 export function createCompViewer(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: false, alpha: false });
   renderer.setPixelRatio(1);
@@ -79,6 +176,8 @@ export function createCompViewer(canvas) {
   let splat = null;
   let splatMat = null;
   let splatScale = 1.0;
+  let gs = null;               // 各向异性 3DGS 通道（ROADMAP-LOCAL §11 R1）
+  let gsOn = !/[?&]gs=points/.test(String(window.location.search || ""));
   let person = null;
   let personBase = null;      // 站位原点（单位）
   let depthM = 0;            // 人物前后偏移（米，正=远离相机）
@@ -280,11 +379,146 @@ export function createCompViewer(canvas) {
     });
   }
 
+  /* ---------- 各向异性 3DGS（与 /splat 同一套 EWA 数学） ---------- */
+  function gsTexture(arr, w, h, fmt, type) {
+    const t = new THREE.DataTexture(arr, w, h, fmt, type);
+    t.minFilter = THREE.NearestFilter;
+    t.magFilter = THREE.NearestFilter;
+    t.generateMipmaps = false;
+    t.wrapS = THREE.ClampToEdgeWrapping;
+    t.wrapT = THREE.ClampToEdgeWrapping;
+    t.needsUpdate = true;
+    return t;
+  }
+
+  function buildGs(buf) {
+    if (gs) {
+      scene.remove(gs.mesh);
+      gs.mesh.geometry.dispose();
+      gs.mat.dispose();
+      Object.keys(gs.tex).forEach(function (k) { gs.tex[k].dispose(); });
+      gs = null;
+    }
+    const n = Math.floor(buf.byteLength / 32);
+    if (!n) { throw new Error("高斯 buffer 为空"); }
+    const w = GS_W;
+    const h = Math.max(1, Math.ceil(n / w));
+    const padded = w * h;
+    const POS = new Float32Array(padded * 4);
+    const SCL = new Float32Array(padded * 4);
+    const ROT = new Float32Array(padded * 4);
+    const COL = new Uint8Array(padded * 4);
+    const f32 = new Float32Array(buf);
+    const u8 = new Uint8Array(buf);
+    for (let i = 0, j = 0, b = 0; i < n; i++, j += 8, b += 32) {
+      POS[i * 4] = f32[j];
+      POS[i * 4 + 1] = f32[j + 1];
+      POS[i * 4 + 2] = f32[j + 2];
+      POS[i * 4 + 3] = u8[b + 31] / 255;
+      SCL[i * 4] = f32[j + 3];
+      SCL[i * 4 + 1] = f32[j + 4];
+      SCL[i * 4 + 2] = f32[j + 5];
+      ROT[i * 4] = (u8[b + 24] << 24 >> 24) / 127;
+      ROT[i * 4 + 1] = (u8[b + 25] << 24 >> 24) / 127;
+      ROT[i * 4 + 2] = (u8[b + 26] << 24 >> 24) / 127;
+      ROT[i * 4 + 3] = (u8[b + 27] << 24 >> 24) / 127;
+      COL[i * 4] = u8[b + 28];
+      COL[i * 4 + 1] = u8[b + 29];
+      COL[i * 4 + 2] = u8[b + 30];
+      COL[i * 4 + 3] = 255;
+    }
+    const order = new Float32Array(padded);
+    const tex = {
+      pos: gsTexture(POS, w, h, THREE.RGBAFormat, THREE.FloatType),
+      scl: gsTexture(SCL, w, h, THREE.RGBAFormat, THREE.FloatType),
+      rot: gsTexture(ROT, w, h, THREE.RGBAFormat, THREE.FloatType),
+      col: gsTexture(COL, w, h, THREE.RGBAFormat, THREE.UnsignedByteType),
+      order: gsTexture(order, w, h, THREE.RedFormat, THREE.FloatType)
+    };
+    const mat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      uniforms: {
+        uScreen: { value: new THREE.Vector2(metrics.w, metrics.h) },
+        uFocal: { value: new THREE.Vector2(metrics.fx, metrics.fy) },
+        uW: { value: w },
+        uFlat: { value: /[?&]rs=1/.test(String(window.location.search || "")) ? 2 : 0 },
+        uPos: { value: tex.pos }, uScl: { value: tex.scl },
+        uRot: { value: tex.rot }, uCol: { value: tex.col }, uOrder: { value: tex.order }
+      },
+      vertexShader: GS_VS,
+      fragmentShader: GS_FS,
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      blending: THREE.NormalBlending
+    });
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(18), 3));
+    geo.instanceCount = n;
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = -5;
+    scene.add(mesh);
+    gs = { mesh: mesh, mat: mat, tex: tex, count: n, w: w, h: h, POS: POS,
+           depth: new Float32Array(n), bucket: new Uint16Array(n), hist: new Int32Array(GS_BINS),
+           order: order, lastView: null, sortMs: 0, sorts: 0 };
+    return n;
+  }
+
+  // 计数排序：离相机多远 → 768 桶，远处先进桶、先画（alpha 混合必须远→近）
+  function sortGs() {
+    const g = gs;
+    if (!g) { return; }
+    const t0 = performance.now();
+    const n = g.count;
+    const P = g.POS;
+    const e = camera.matrixWorld.elements;
+    const fx = -e[8], fy = -e[9], fz = -e[10], ex = e[12], ey = e[13], ez = e[14];
+    const dep = g.depth, bucket = g.bucket, hist = g.hist;
+    let minD = Infinity, maxD = -Infinity;
+    for (let i = 0, b = 0; i < n; i++, b += 4) {
+      const d = (P[b] - ex) * fx + (P[b + 1] - ey) * fy + (P[b + 2] - ez) * fz;
+      dep[i] = d;
+      if (d < minD) { minD = d; }
+      if (d > maxD) { maxD = d; }
+    }
+    const sc = (GS_BINS - 1) / ((maxD - minD) || 1e-6);
+    hist.fill(0);
+    for (let i = 0; i < n; i++) {
+      let k = ((maxD - dep[i]) * sc) | 0;
+      if (k < 0) { k = 0; } else if (k >= GS_BINS) { k = GS_BINS - 1; }
+      bucket[i] = k;
+      hist[k]++;
+    }
+    let acc = 0;
+    for (let i = 0; i < GS_BINS; i++) { const c = hist[i]; hist[i] = acc; acc += c; }
+    const ord = g.order;
+    for (let i = 0; i < n; i++) { const slot = hist[bucket[i]]++; ord[slot] = i; }
+    g.tex.order.needsUpdate = true;
+    g.sortMs = performance.now() - t0;
+    g.sorts++;
+  }
+
   /* ---------- 点云（默认只写深度） ---------- */
   function loadSplat(url, m) {
     return fetch(url, { cache: "no-store" })
       .then(function (r) { return r.arrayBuffer(); })
       .then(function (buf) {
+        if (gsOn) {
+          if (m) {
+            if (m.up && m.up.length === 3) {
+              up.set(m.up[0], m.up[1], m.up[2]);
+              if (up.lengthSq() > 1e-9) { up.normalize(); }
+            }
+            mpu = Math.max(Number(m.meters_per_unit) || 1, 1e-6);
+          }
+          if (splat) { splat.visible = false; }
+          buildGs(buf);
+          count = gs.count;
+          applyView();
+          dirty = true;
+          return count;
+        }
         const n = Math.floor(buf.byteLength / 32);
         const dv = new DataView(buf);
         const pos = new Float32Array(n * 3);
@@ -761,6 +995,21 @@ export function createCompViewer(canvas) {
       splatMat.depthWrite = occlusion && !depthNow;
       splat.renderOrder = occlusion ? -5 : -8;
     }
+    if (gs) {
+      // 3DGS 走透明队列：visible/colorWrite 语义与旧点云一致；深度测试由几何与人物已写入的深度决定
+      gs.mesh.visible = !(depthNow && !showPts);
+      gs.mat.colorWrite = showPts && !(viewMode === "roam" && geomShade);
+      if (gs.mesh.visible && gs.mat.colorWrite) {
+        const e = camera.matrixWorld.elements;
+        let moved = !gs.lastView;
+        if (!moved) {
+          for (let i = 0; i < 16; i++) { if (e[i] !== gs.lastView[i]) { moved = true; break; } }
+        }
+        if (moved) { gs.lastView = Array.from(e); sortGs(); }
+        gs.mat.uniforms.uScreen.value.set(metrics.w, metrics.h);
+        gs.mat.uniforms.uFocal.value.set(metrics.fx, metrics.fy);
+      }
+    }
     if (person) { person.visible = showPerson && viewMode !== "points"; }
     renderer.render(scene, camera);
     renderer.autoClear = true;
@@ -794,6 +1043,8 @@ export function createCompViewer(canvas) {
       tris: renderer.info.render.triangles, calls: renderer.info.render.calls,
       scale: splatScale, err: gl.getError(), depth: depthActive() ? 1 : 0, dverts: depthCount,
       geom: geomTris, geomOn: geomOn, geomShade: geomShade,
+      gs: gs ? gs.count : 0, gsOn: gsOn, gsSortMs: gs ? Math.round(gs.sortMs * 10) / 10 : 0,
+      gsSorts: gs ? gs.sorts : 0,
       view: viewMode, speed: Math.round(roam.speed * 100) / 100,
       pos: [roam.pos.x, roam.pos.y, roam.pos.z].map(function (v) { return Math.round(v * 100) / 100; })
     };
@@ -850,6 +1101,10 @@ export function createCompViewer(canvas) {
     setGeomOn: setGeomOn,
     setGeomShade: setGeomShade,
     geomInfo: function () { return geomMesh ? { triangles: geomTris, shade: geomShade } : null; },
+    gsInfo: function () {
+      return gs ? { count: gs.count, w: gs.w, h: gs.h, sortMs: gs.sortMs, sorts: gs.sorts }
+                : { on: gsOn, count: 0 };
+    },
     depthInfo: function () {
       return depthMeta ? { cols: depthCount, w: depthMeta.width, h: depthMeta.height, scale: depthMeta.scale } : null;
     },
