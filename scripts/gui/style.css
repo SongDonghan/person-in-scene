@@ -4150,3 +4150,37 @@ body {
 }
 
 
+
+
+/* 合成场景（/lab/comp）：场景+人物 → 五步进度 → 参数值 */
+.cmpFold { margin: var(--s3) 0 0; }
+.cmpFold > summary {
+  display: inline-flex; align-items: center; gap: 6px;
+  cursor: pointer; list-style: none;
+  font-size: 12.5px; color: var(--muted); padding: 4px 0;
+}
+.cmpFold > summary::-webkit-details-marker { display: none; }
+.cmpFold > summary::before { content: "▸"; font-size: 10px; color: var(--faint); }
+.cmpFold[open] > summary::before { content: "▾"; }
+.cmpFold[open] > summary { color: var(--ink); }
+.cmpFields { margin-top: var(--s2); }
+.cmpFields .field { min-width: 148px; }
+.cmpFields input { font-family: var(--mono); }
+.cmpOld { margin-top: var(--s4); padding-top: var(--s2); border-top: 1px solid var(--line); }
+.cmpOld .dpCtl { margin-top: var(--s2); }
+
+.cmpProg { margin: var(--s3) 0 0; }
+.cmpBar { margin: 2px 0 8px; }
+.cmpBar > i { transition: transform .25s ease-out; }
+.cmpProg .barmeta { margin-bottom: 10px; font-size: 12px; }
+.cmpSteps { list-style: none; margin: 0 0 var(--s4); padding: 0; display: grid; gap: 6px; }
+.cmpStep { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: baseline; gap: 4px 10px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.cmpStep i { font-style: normal; font-family: var(--mono); font-size: 12px; color: var(--faint); text-align: center; }
+.cmpStep b { font-weight: 500; color: var(--muted); }
+.cmpStep em { font-style: normal; font-size: 12px; color: var(--faint); font-family: var(--mono); text-align: right; }
+.cmpStep[data-state="done"] b, .cmpStep[data-state="done"] i { color: var(--ink); }
+.cmpStep[data-state="running"] b, .cmpStep[data-state="running"] i { color: var(--accent); }
+.cmpStep[data-state="failed"] b, .cmpStep[data-state="failed"] i { color: #b3261e; }
+.cmpStep[data-state="skipped"] b { text-decoration: line-through; }
+.cmpVals { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin: 0 0 var(--s4); }
+.cmpVals .figtile dd { font-size: 12.5px; }

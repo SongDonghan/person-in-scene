@@ -365,3 +365,17 @@
 3. 深度/法线只能到 cm 量级互验，逐像素法线先验这条路封掉；R8 的 3DGS 先验不再考虑 normal 正则。
 
 下一步：**R3 灰烟治理**（口径按上面第 2 条改）。
+
+### 11.9 合成向导接进 GUI（2026-12-15 追加）
+
+`/lab/comp` 的「新建」从「只能载入已有对位结果」改成**合成场景向导**：
+
+1. 选「场景」（`data/ns` 下重建好的，当前 19 个，Brush 已训的标「360_room · 311 帧 · Brush 30000」）和「人物」（`data/anny` 下带贴图的 glb，10 个）；
+2. 可选七项机位参数（相机高度 / 占画比 / 朝向 / 机位帧 / 人-相机距离 / 宽度 / 采样点），留空由对齐脚本自动挑；
+3. 点「开始合成」→ `POST /api/compose/run` → `scripts/compose-run.py` 顺序跑五步（读场景元数据 → 读人物元数据 → 单帧硬对位 → 打包场景点云 → DP2 深度挡板）；
+4. 「运行」页每 700 ms 轮询 `GET /api/compose/status?set=`：进度条、五步状态与耗时、**参数值卡片**（相机高度 1.96 m、朝向 22.7°、人-相机距离 2.60 m、机位帧 64、米/单位 0.4718、人物身高 1.75 m、地面 RMS 1.32 cm、场景点云 112,627、可见/遮挡 257,695/0、场景高斯 102,356 · 3.12 MB …）与 compose.log；
+5. 完成自动切「查看」页并载入（`count 102356`、`fps 165`、`err 0`）；原有「打开已有合成（不重新跑）」折叠保留。
+
+实测：`360_room` + `person1/walk_flame_fit_tex.glb`，机位参数全空，三次运行 30.7 s / 40.2 s / 30+ s 全部成功；set `360_room-20261215-002808`。资源版本 comp.js v=20、style.css v=144。文档记录见 `docs/GUI.md` §47。`scripts/compose-run.py` 是新增文件；`ns-gui.py` 新增 `/api/compose/options|status|run` 三个路由。
+
+**GUI 接入现状（2026-12-15 盘点）**：Brush 训练、brush-render-video、DP2、对齐、打包、3DGS 查看、合成向导都有 GUI 入口；**尚未接 GUI** 的是 `tsdf-build.py`（几何代理）、`brush-to-comp.py`（Brush→comp splat 打包）、`dp2-fuse.py`（稠密点云）、`geom-check.py`（R2 体检）以及 `flame-*.py`/`flame-iris.py`（FLAME 换头链）。

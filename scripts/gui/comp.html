@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>合成预览 · person-in-scene</title>
 <meta name="description" content="阶段2 遮挡：高斯场景与人物网格同一帧互相遮挡，机位 / 漫游 / 点云三种视图，可切动作对比。">
-<link rel="stylesheet" href="/style.css?v=143">
+<link rel="stylesheet" href="/style.css?v=144">
 <script type="importmap">
 {"imports":{"three":"/vendor/three/three.module.js","three/addons/":"/vendor/three/jsm/"}}
 </script>
@@ -41,26 +41,76 @@
   <main class="main" id="top">
 
     <div class="pane labPane is-on" data-pane="new">
-      <section class="card" aria-label="新建">
+      <section class="card" aria-label="新建合成">
         <div class="evalhead">
-          <h2>高斯合成</h2>
-          <span class="evalmeta num" id="cvNewMeta">阶段2 · 遮挡</span>
+          <h2>新建合成场景</h2>
+          <span class="evalmeta num" id="cvNewMeta">场景 + 人物 → 合成</span>
         </div>
-        <p class="labIntro">拿一次静态对位的产物（composite.json + 点云）当场景，把人换成会动的动作 GLB，渲染到同一个相机里。人物画进自己的深度缓冲，再和场景深度逐像素比较 —— 人走到钢琴后面就会被挡住。</p>
+        <p class="labIntro">选一个已经重建好的<b>场景</b>，再选一个已经重建好的<b>人物</b>，点「开始合成」。合成依次跑五步：读场景元数据 → 读人物元数据 → 单帧硬对位 → 打包场景点云 → DP2 深度挡板；进度与各参数值在「运行」页，跑完自动切到「查看」。</p>
 
         <div class="dpCtl alCtl">
           <div class="field alFieldScene">
-            <label for="cvRun">对位结果</label>
-            <select id="cvRun"></select>
+            <label for="cmpScene">场景</label>
+            <select id="cmpScene"></select>
           </div>
           <div class="field alFieldPerson">
-            <label for="cvAction">动作</label>
-            <select id="cvAction"></select>
+            <label for="cmpPerson">人物</label>
+            <select id="cmpPerson"></select>
           </div>
-          <button class="btn solid dpGo" id="cvGo" type="button" disabled>载入合成</button>
+          <button class="btn solid dpGo" id="cmpGo" type="button" disabled>开始合成</button>
         </div>
-        <p class="dpMsg" id="cvMsg" hidden></p>
-        <p class="alNote">「对位结果」里选一次跑过的场景；动作取 data/anny/person1 下的 GLB。第一次载入会把点云打包成 32 字节/高斯，几秒钟。</p>
+
+        <details class="cmpFold" id="cmpParamsBox">
+          <summary>机位参数</summary>
+          <div class="dpCtl alCtl cmpFields">
+            <div class="field">
+              <label for="cmpCamH">相机高度 (m)</label>
+              <input id="cmpCamH" type="number" step="0.05" min="0.6" max="2.6" value="1.6">
+            </div>
+            <div class="field">
+              <label for="cmpFill">占画比</label>
+              <input id="cmpFill" type="number" step="0.05" min="0.2" max="0.95" value="0.55">
+            </div>
+            <div class="field">
+              <label for="cmpYaw">朝向 (°)</label>
+              <input id="cmpYaw" type="number" step="5" placeholder="留空 = 面向相机">
+            </div>
+            <div class="field">
+              <label for="cmpFrame">机位帧</label>
+              <input id="cmpFrame" type="number" step="1" placeholder="留空 = 自动挑">
+            </div>
+            <div class="field">
+              <label for="cmpDist">距离 (m)</label>
+              <input id="cmpDist" type="number" step="0.1" min="0" placeholder="留空 = 自动">
+            </div>
+            <div class="field">
+              <label for="cmpWidth">输出宽度</label>
+              <input id="cmpWidth" type="number" step="32" min="320" max="1600" value="896">
+            </div>
+            <div class="field">
+              <label for="cmpSamples">采样点数</label>
+              <input id="cmpSamples" type="number" step="10000" min="10000" max="1000000" value="260000">
+            </div>
+          </div>
+        </details>
+        <p class="dpMsg" id="cmpMsg" hidden></p>
+
+        <details class="cmpFold cmpOld" id="cmpOldBox">
+          <summary>打开已有合成（不重新跑）</summary>
+          <div class="dpCtl alCtl">
+            <div class="field alFieldScene">
+              <label for="cvRun">对位结果</label>
+              <select id="cvRun"></select>
+            </div>
+            <div class="field alFieldPerson">
+              <label for="cvAction">动作</label>
+              <select id="cvAction"></select>
+            </div>
+            <button class="btn solid dpGo" id="cvGo" type="button" disabled>载入合成</button>
+          </div>
+          <p class="dpMsg" id="cvMsg" hidden></p>
+        </details>
+        <p class="alNote">场景取 data/ns 下带 transforms.json + sparse_pc.ply 的重建结果（括号里是帧数，Brush 已训的会标出来）；人物取 data/anny 下带贴图的 *_flame.glb / *_fit_tex.glb。留空的参数由对位脚本自动挑。</p>
       </section>
     </div>
 
@@ -77,6 +127,12 @@
           <div class="figtile"><dt>人物</dt><dd id="cvRunPerson">—</dd></div>
           <div class="figtile"><dt>高斯</dt><dd id="cvRunCount" class="num">—</dd></div>
         </dl>
+        <div class="cmpProg" id="cmpProg" hidden>
+          <div class="bar cmpBar"><i id="cmpProgFill"></i></div>
+          <div class="barmeta"><span id="cmpProgText">—</span><span class="num" id="cmpProgPct">0%</span></div>
+          <ol class="cmpSteps" id="cmpSteps"></ol>
+        </div>
+        <dl class="evalfigs cmpVals" id="cmpValues" hidden></dl>
         <pre class="srcLog" id="cvLog" hidden></pre>
         <p class="dpEmpty" id="cvRunEmpty">还没有载入过；到「新建」里选一次对位结果。</p>
       </section>
@@ -141,7 +197,7 @@ addEventListener("unhandledrejection", function (e) { window.__bootErr.push("rej
 <script src="/panes.js?v=4"></script>
 <script src="/dock.js"></script>
 <script src="/select.js?v=3"></script>
-<script type="module" src="/comp.js?v=18"></script>
+<script type="module" src="/comp.js?v=20"></script>
 <script>
   fetch("/api/state", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (s) {
     var g = s.gpu || {};

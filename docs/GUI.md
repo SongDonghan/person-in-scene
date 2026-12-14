@@ -1321,3 +1321,32 @@ cd nerf-scene-demo
 
 
 
+
+## 47. 合成场景向导：选场景 + 选人物 → 进度与参数 → 自动进入查看（2026-12-15）
+
+`/lab/comp` 的「新建」原先只能选**已有**的对位结果和动作去载入。现在它能**在 GUI 里从头跑一次合成**：选一个重建好的场景、一个重建好的人物，给一组机位参数，点「开始合成」。
+
+### 47.1 新建页
+
+- 「场景」`#cmpScene`：来自 `GET /api/compose/options` 的 `scenes` —— `data/ns` 下带 `transforms.json` + `sparse_pc.ply` 的目录（19 个）；已知 Brush 训练结果且已导出的标「名字 · N 帧 · Brush 30000」（当前 `360_room · 311 帧 · Brush 30000`）。
+- 「人物」`#cmpPerson`：`data/anny` 下带贴图的 `*_fit_tex.glb` / `*_flame.glb`，共 10 个。
+- 「机位参数」折叠（`details#cmpParamsBox`）七项，留空 = 交给对齐脚本自己挑：相机高度（`#cmpCamH`，默认 1.6）、占画比（`#cmpFill`，0.55）、朝向 `#cmpYaw`、机位帧 `#cmpFrame`、人-相机距离 `#cmpDist`、输出宽度 `#cmpWidth`（896）、采样点 `#cmpSamples`（260000）。
+- 原来的「对位结果 + 动作 → 载入合成」收进「打开已有合成（不重新跑）」折叠 `#cmpOldBox`，一条都不删。
+
+### 47.2 运行页
+
+点「开始合成」→ `POST /api/compose/run`（body：dataset / person / camera_height / fill / yaw / frame / distance / width / samples）→ 返回 `{ok, set}`，页面切到「运行」页签，每 700 ms 轮询 `GET /api/compose/status?set=`。
+
+- 进度条 `#cmpProgFill` + `#cmpProgPct` + `#cmpProgText`（「当前步骤 · 用时 x s」）。
+- 五步清单 `#cmpSteps`：读场景元数据 → 读人物元数据 → 单帧硬对位 → 打包场景点云 → DP2 深度挡板；每步有 ✓/…/✗ 状态、耗时、一行结果 note。
+- 参数值 `#cmpValues`：逐个 `div.figtile`（dt/dd）显示已产出的数字 —— 相机高度、占画比、朝向、人-相机距离、机位帧、米/单位、人物身高、地面拟合 RMS、场景点云、采样点、可见/遮挡点、输出图、场景高斯、高斯半径、深度挡板、深度模型。
+- `#cvLog` 显示 `compose.log`；顶部四个格子 `#cvFigs` 填 状态 / 场景 / 人物 / 高斯。
+
+### 47.3 完成与接口
+
+- 完成 → 自动 `loadScene(set, person)` 并切「查看」页（`Panes.show('view')`），之后的载入/切动作与原来一致。
+- 后端：`scripts/compose-run.py`（五步子进程：`scene-meta.py` → `person-meta.py` → `studio-align.py` → `comp-pack.py` → `dp2-depth.py`）写 `results/align-runs/<set>/progress.json`、`compose.log`、`composite.json`；`ns-gui.py` 新增 `compose_options()` / `compose_start()` / `compose_status()` 三个函数与 `COMPOSEJOB` 全局。
+- 新运行目录里：`comp/`、`align.png`、`compose.log`、`composite.json`、`person.json`、`progress.json`、`scene.json`。
+
+**验收（2026-12-15）**：`360_room` + `data/anny/person1/walk_flame_fit_tex.glb`，机位参数全空，点「开始合成」→ 进度 3% → 63%（12 个参数值卡片已出）→ 100% 自动切「查看」；`diag.count = 102356`、`fps = 165`、`err = 0`、`window.__bootErr = []`；set `360_room-20261215-002808`。三次运行 30.7 s / 40.2 s（PowerShell POST）均成功。
+**资源版本**：`comp.js?v=20`、`style.css?v=144`。

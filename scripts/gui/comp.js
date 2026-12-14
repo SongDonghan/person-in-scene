@@ -127,9 +127,9 @@ function fmt(n, d) {
   return Number(n).toFixed(d === undefined ? 2 : d);
 }
 
-function loadScene() {
-  var set = $("cvRun").value;
-  var act = $("cvAction").value;
+function loadScene(explicitSet, explicitAction) {
+  var set = explicitSet || $("cvRun").value;
+  var act = explicitAction || $("cvAction").value;
   if (!set) { return; }
   $("cvGo").disabled = true;
   $("cvGo").textContent = "载入中…";
@@ -254,6 +254,193 @@ function loadRuntime(p) {
   ]);
 }
 
+// ---- 合成场景向导：选场景 + 选人物 → 五步进度 + 参数值 → 合成 ----
+var composeTimer = 0;
+var composeSet = null;
+var composePerson = "";
+var composeLastLog = "";
+
+function sayCompose(msg) {
+  var el = $("cmpMsg");
+  if (!el) { return; }
+  el.textContent = msg || "";
+  el.hidden = !msg;
+}
+
+function loadComposeOptions() {
+  return fetch("/api/compose/options", { cache: "no-store" })
+    .then(function (r) { return r.json(); })
+    .then(function (o) {
+      var ss = $("cmpScene");
+      if (ss) {
+        ss.textContent = "";
+        (o.scenes || []).forEach(function (s) {
+          var op = document.createElement("option");
+          op.value = s.name;
+          op.textContent = s.name + " · " + s.frames + " 帧" + (s.recon === "brush" ? " · Brush " + s.brush_step : " · 未训练");
+          ss.appendChild(op);
+        });
+        for (var i = 0; i < ss.options.length; i++) {
+          if (/^360_room$/.test(ss.options[i].value)) { ss.selectedIndex = i; break; }
+        }
+      }
+      var ps = $("cmpPerson");
+      if (ps) {
+        ps.textContent = "";
+        (o.persons || []).forEach(function (a) {
+          var op = document.createElement("option");
+          op.value = a.path;
+          op.textContent = a.person ? a.name + " · " + a.person : a.name;
+          ps.appendChild(op);
+        });
+        var want = -1;
+        for (var j = 0; j < ps.options.length; j++) {
+          if (/person1[\\/].*walk_flame_fit_tex\.glb$/.test(ps.options[j].value)) { want = j; break; }
+        }
+        if (want < 0) {
+          for (var k = 0; k < ps.options.length; k++) { if (/walk_flame/.test(ps.options[k].value)) { want = k; break; } }
+        }
+        if (want < 0) {
+          for (var m = 0; m < ps.options.length; m++) { if (/flame/i.test(ps.options[m].value)) { want = m; break; } }
+        }
+        if (want < 0) { want = 0; }
+        ps.selectedIndex = want;
+      }
+      if ($("cmpGo")) { $("cmpGo").disabled = !(ss && ss.value && ps && ps.value); }
+      return o;
+    })
+    .catch(function () { return null; });
+}
+
+function renderCompose(st) {
+  if (!st) { return; }
+  var p = Math.max(0, Math.min(100, Number(st.progress) || 0));
+  var fill = $("cmpProgFill");
+  if (fill) { fill.style.transform = "scaleX(" + (p / 100).toFixed(3) + ")"; }
+  txt($("cmpProgPct"), Math.round(p) + "%");
+  var steps = st.steps || [];
+  var cur = "";
+  for (var i = 0; i < steps.length; i++) { if (steps[i].state === "running") { cur = steps[i].label; } }
+  var head = "";
+  if (st.state === "done") { head = "完成 · 用时 " + fmt(st.elapsed_s, 1) + " s"; }
+  else if (st.state === "failed") { head = "失败 · 用时 " + fmt(st.elapsed_s, 1) + " s"; }
+  else if (st.state === "running") { head = (cur || "排队中") + " · 用时 " + fmt(st.elapsed_s, 1) + " s"; }
+  else { head = "等待进度…"; }
+  txt($("cmpProgText"), head);
+  var ol = $("cmpSteps");
+  if (ol) {
+    ol.textContent = "";
+    steps.forEach(function (s, idx) {
+      var li = document.createElement("li");
+      li.className = "cmpStep";
+      li.dataset.state = s.state || "";
+      var ic = document.createElement("i");
+      ic.textContent = s.state === "done" ? "✓" : s.state === "failed" ? "✗" : s.state === "running" ? "…" : "—";
+      var b = document.createElement("b");
+      b.textContent = (idx + 1) + ". " + (s.label || s.key);
+      var em = document.createElement("em");
+      var ms = s.ms != null ? (s.ms / 1000).toFixed(1) + " s" : "";
+      em.textContent = [s.note || "", ms].filter(Boolean).join(" · ");
+      li.appendChild(ic); li.appendChild(b); li.appendChild(em);
+      ol.appendChild(li);
+    });
+  }
+  var dl = $("cmpValues");
+  if (dl) {
+    var vals = st.values || [];
+    dl.textContent = "";
+    dl.hidden = !vals.length;
+    vals.forEach(function (v) {
+      var d = document.createElement("div");
+      d.className = "figtile";
+      var dt = document.createElement("dt");
+      dt.textContent = v.k;
+      var dd = document.createElement("dd");
+      dd.textContent = v.v == null ? "—" : String(v.v);
+      d.appendChild(dt); d.appendChild(dd);
+      dl.appendChild(d);
+    });
+  }
+  if (st.log != null && st.log !== composeLastLog) {
+    composeLastLog = st.log;
+    $("cvLog").hidden = false;
+    $("cvLog").textContent = st.log;
+    $("cvLog").scrollTop = $("cvLog").scrollHeight;
+  }
+  show($("cvRunEmpty"), false);
+  txt($("cvRunSet"), st.set || "");
+  if (st.params) {
+    if (st.params.scene) { txt($("cvRunScene"), st.params.scene); }
+    if (st.params.person) { txt($("cvRunPerson"), String(st.params.person).split(/[\\/]/).pop()); }
+  }
+  if (st.state === "failed") { txt($("cvRunState"), "失败"); }
+  else if (st.state === "done") { txt($("cvRunState"), "完成"); }
+  else { txt($("cvRunState"), "运行中"); }
+}
+
+function pollCompose() {
+  if (!composeSet) { return; }
+  var set = composeSet;
+  fetch("/api/compose/status?set=" + encodeURIComponent(set), { cache: "no-store" })
+    .then(function (r) { return r.json(); })
+    .then(function (st) {
+      if (set !== composeSet) { return; }
+      if (st.error && !st.steps) { throw new Error(st.error); }
+      renderCompose(st);
+      if (st.state === "done") {
+        composeTimer = 0;
+        $("cmpGo").disabled = false;
+        $("cmpGo").textContent = "开始合成";
+        loadOptions();
+        loadScene(set, composePerson);
+      } else if (st.state === "failed") {
+        composeTimer = 0;
+        $("cmpGo").disabled = false;
+        $("cmpGo").textContent = "开始合成";
+        sayCompose("合成失败：" + (st.error || "未知错误"));
+      } else {
+        composeTimer = window.setTimeout(pollCompose, 700);
+      }
+    })
+    .catch(function (err) {
+      sayCompose("进度读取失败：" + (err && err.message ? err.message : err));
+      composeTimer = window.setTimeout(pollCompose, 2000);
+    });
+}
+
+function startCompose() {
+  var ss = $("cmpScene");
+  var ps = $("cmpPerson");
+  if (!ss || !ps || !ss.value || !ps.value) { return; }
+  var body = {
+    scene: ss.value, person: ps.value,
+    camera_height: $("cmpCamH").value, fill: $("cmpFill").value,
+    yaw: $("cmpYaw").value, frame: $("cmpFrame").value, distance: $("cmpDist").value,
+    width: $("cmpWidth").value, samples: $("cmpSamples").value
+  };
+  sayCompose("");
+  $("cmpGo").disabled = true;
+  $("cmpGo").textContent = "合成中…";
+  fetch("/api/compose/run", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+  }).then(function (r) { return r.json(); }).then(function (res) {
+    if (res.error) { throw new Error(res.error); }
+    composeSet = res.set;
+    composePerson = ps.value;
+    composeLastLog = "";
+    $("cvLog").textContent = "";
+    $("cvLog").hidden = false;
+    $("cmpProg").hidden = false;
+    renderCompose({ state: "running", progress: 0, steps: [], values: [], log: "" });
+    if (window.Panes) { window.Panes.show("run"); }
+    composeTimer = window.setTimeout(pollCompose, 400);
+  }).catch(function (err) {
+    $("cmpGo").disabled = false;
+    $("cmpGo").textContent = "开始合成";
+    sayCompose("没合成起来：" + (err && err.message ? err.message : err));
+  });
+}
+
 function tickStat() {
   var d = window.__compDiag;
   if (d) {
@@ -273,6 +460,7 @@ function tickStat() {
 
 function wire() {
   $("cvGo").addEventListener("click", loadScene);
+  if ($("cmpGo")) { $("cmpGo").addEventListener("click", startCompose); }
   var modes = $("cvModes");
   if (modes) {
     modes.addEventListener("click", function (e) {
@@ -375,6 +563,7 @@ function paintGpu() {
 wire();
 paintGpu();
 tickStat();
+loadComposeOptions();
 loadOptions().then(function () {
   // ?set=align-360_room 要能直接打开到载入好的画面：文档、验收记录里贴的都是这种链接，
   // 之前只有下拉框、链接打开是空态，看起来像坏了。

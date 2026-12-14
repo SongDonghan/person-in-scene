@@ -1202,6 +1202,168 @@ def comp_payload(set_name: str, action: str) -> dict:
 
 
 
+COMPOSEJOB: dict = {}
+
+
+def compose_options() -> dict:
+    """「合成场景」新建页：已重建的场景（data/ns）+ 已重建的人物 glb + 默认机位参数。"""
+    base = align_options()
+    brush = {}
+    try:
+        for sp in sorted(RUNS.glob("*/status.json")):
+            try:
+                st = json.loads(sp.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if st.get("model") != "brush" or st.get("state") != "finished":
+                continue
+            name = Path(str(st.get("data") or "")).name
+            step = int(st.get("step") or 0)
+            if name and (name not in brush or step >= brush[name][1]):
+                brush[name] = (sp.parent.name, step)
+    except Exception:
+        pass
+    scenes = []
+    for s in base.get("scenes") or []:
+        b = brush.get(s["name"])
+        scenes.append({
+            "name": s["name"], "path": s["path"], "frames": s.get("frames") or 0,
+            "recon": "brush" if b else "sparse",
+            "brush_run": b[0] if b else None, "brush_step": b[1] if b else None,
+        })
+    return {
+        "scenes": scenes,
+        "persons": comp_options()["actions"],
+        "defaults": {"camera_height": 1.6, "fill": 0.55, "width": 896, "samples": 260000},
+    }
+
+
+def compose_start(body: dict) -> dict:
+    """「合成场景」：选场景 + 选人物 → 后台跑 scripts/compose-run.py（五步）。"""
+    proc = COMPOSEJOB.get("proc")
+    if proc is not None and proc.poll() is None:
+        return {"error": "上一次合成还在跑，等它出结果"}
+    aproc = ALIGNJOB.get("proc")
+    if aproc is not None and aproc.poll() is None:
+        return {"error": "静态对位还在跑，等它结束再合成"}
+    scene = str(body.get("scene") or "").strip()
+    person = str(body.get("person") or "").strip()
+    if not scene or not person:
+        return {"error": "要选场景和人物"}
+    if scene.startswith("data/ns/"):
+        scene = scene[len("data/ns/"):]
+    if not SAFE_NAME.match(scene):
+        return {"error": "场景名不合法"}
+    sd = ROOT / "data" / "ns" / scene
+    if not (sd / "transforms.json").exists() or not (sd / "sparse_pc.ply").exists():
+        return {"error": "这个场景没有重建数据（transforms.json + sparse_pc.ply）"}
+    p = (ROOT / person).resolve()
+    try:
+        p.relative_to(ROOT.resolve())
+    except Exception:
+        return {"error": "人物路径必须在仓库里"}
+    if not p.exists() or p.suffix.lower() != ".glb":
+        return {"error": "没有这个人物 glb"}
+    try:
+        raw_ch = body.get("camera_height")
+        raw_fill = body.get("fill")
+        raw_dist = body.get("distance")
+        raw_yaw = body.get("yaw")
+        raw_frame = body.get("frame")
+        raw_width = body.get("width")
+        raw_samples = body.get("samples")
+        cam_h = float(raw_ch) if raw_ch not in (None, "") else 1.6
+        fill = float(raw_fill) if raw_fill not in (None, "") else 0.55
+        dist = float(raw_dist) if raw_dist not in (None, "") else 0.0
+        yaw = float(raw_yaw) if raw_yaw not in (None, "") else None
+        frame = int(float(raw_frame)) if raw_frame not in (None, "") else -1
+        width = int(float(raw_width)) if raw_width not in (None, "") else 896
+        samples = int(float(raw_samples)) if raw_samples not in (None, "") else 260000
+    except Exception:
+        return {"error": "相机高度 / 占画比 / 距离 / 朝向 / 帧号 / 宽度 / 采样要数字"}
+    if not (0.6 <= cam_h <= 2.6):
+        return {"error": "相机高度要在 0.6–2.6 m"}
+    if not (0.2 <= fill <= 0.95):
+        return {"error": "占画比要在 0.2–0.95"}
+    if dist < 0 or dist > 20:
+        return {"error": "距离要在 0–20 m（0 = 自动）"}
+    if not (320 <= width <= 1600):
+        return {"error": "输出宽度要在 320–1600"}
+    if not (10000 <= samples <= 1000000):
+        return {"error": "采样要在 10000–1000000"}
+    set_name = "%s-%s" % (scene, time.strftime("%Y%m%d-%H%M%S"))
+    run_dir = ALIGN_DIR / set_name
+    n = 1
+    while run_dir.exists():
+        n += 1
+        set_name = "%s-%s-%d" % (scene, time.strftime("%Y%m%d-%H%M%S"), n)
+        run_dir = ALIGN_DIR / set_name
+    run_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [str(FF_PY), str(ROOT / "scripts" / "compose-run.py"),
+           "--scene", str(sd), "--person", str(p), "--out", str(run_dir),
+           "--camera-height", "%.3f" % cam_h, "--fill", "%.3f" % fill,
+           "--width", str(width), "--samples", str(samples)]
+    if dist > 0:
+        cmd += ["--distance", "%.3f" % dist]
+    if yaw is not None:
+        cmd += ["--yaw", "%.3f" % yaw]
+    if frame >= 0:
+        cmd += ["--frame", str(frame)]
+    log = open(run_dir / "compose.log", "wb")
+    proc = subprocess.Popen(cmd, cwd=str(ROOT), env=tool_env(),
+                            stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    COMPOSEJOB.clear()
+    COMPOSEJOB.update({"set": set_name, "proc": proc, "log": log, "at": time.time()})
+    return {"ok": True, "set": set_name}
+
+
+def compose_status(set_name: str) -> dict:
+    """「合成场景 · 运行」页轮询：progress.json + log 尾巴 + 是否还在跑。"""
+    if not SAFE_NAME.match(set_name or ""):
+        return {"error": "set 名字不合法"}
+    d = ALIGN_DIR / set_name
+    if not d.exists():
+        d2 = comp_run_dir(set_name)
+        if d2 is None:
+            return {"error": "没有这次合成"}
+        d = d2
+    prog = None
+    pf = d / "progress.json"
+    if pf.exists():
+        try:
+            prog = json.loads(pf.read_text(encoding="utf-8"))
+        except Exception:
+            prog = None
+    proc = COMPOSEJOB.get("proc") if COMPOSEJOB.get("set") == set_name else None
+    running = bool(proc is not None and proc.poll() is None)
+    if prog is None:
+        if (d / "composite.json").exists():
+            # 老的对位结果没有 progress.json：直接当已完成
+            return {"set": set_name, "state": "done", "steps": [], "values": [],
+                    "progress": 100, "elapsed_s": 0, "running": False, "log": ""}
+        if proc is not None and proc.poll() is not None:
+            return {"set": set_name, "state": "failed",
+                    "error": "合成进程退出（exit %s），没有写进度" % proc.returncode,
+                    "steps": [], "values": [], "progress": 0, "running": False, "log": ""}
+        return {"set": set_name, "state": "running", "steps": [], "values": [],
+                "progress": 0, "running": running, "log": ""}
+    prog["running"] = running
+    if prog.get("state") == "running" and not running:
+        if proc is not None and proc.poll() is not None:
+            prog["state"] = "failed"
+            prog["error"] = prog.get("error") or ("合成进程退出（exit %s）" % proc.returncode)
+        elif time.time() - pf.stat().st_mtime > 600:
+            prog["state"] = "failed"
+            prog["error"] = prog.get("error") or "进度文件超过 10 分钟没更新（服务可能重启过）"
+    lf = d / "compose.log"
+    if lf.exists():
+        try:
+            prog["log"] = lf.read_text(encoding="utf-8", errors="replace")[-8000:]
+        except Exception:
+            prog["log"] = ""
+    return prog
+
+
 def dp2_infer(image_name: str, data_b64: str, model: str) -> dict:
     """收一张图，跑 scripts/dp2-infer.py，回彩色深度图那几件产物。"""
     model = (model or "S").upper()
@@ -2504,6 +2666,10 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/comp/scene":
             return self.send_json(comp_payload((q.get("set") or [""])[0],
                                                unquote((q.get("action") or [""])[0])))
+        if u.path == "/api/compose/options":
+            return self.send_json(compose_options())
+        if u.path == "/api/compose/status":
+            return self.send_json(compose_status((q.get("set") or [""])[0]))
         if u.path == "/comp/splat.bin":
             d = comp_run_dir((q.get("set") or [""])[0])
             if d is None:
@@ -2646,6 +2812,8 @@ class Handler(BaseHTTPRequestHandler):
                                             str(body.get("data") or ""), body))
         if u.path == "/api/align/run":
             return self.send_json(align_start(body))
+        if u.path == "/api/compose/run":
+            return self.send_json(compose_start(body))
         if u.path == "/api/dp2/infer":
             return self.send_json(dp2_infer(str(body.get("name") or ""),
                                             str(body.get("data") or ""),
