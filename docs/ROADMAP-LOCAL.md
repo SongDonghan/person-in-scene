@@ -299,3 +299,20 @@
 5. **MeGA（CVPR 2025）不引入**：它解表情驱动，我们明确不做表情；只记它的 occlusion-aware blending 可借。
 
 **共同前提**：先前 F1 换好 FLAME 头；用 3.1 采集标准的「头顶俯拍 + 0.5–0.8 m 近距头部环绕 2–3 圈 + 垂发三动作 2–3 机位同步 + 发髻/冠/簪就位后再拍」。五篇只产静态发丝 → **运动仍归我们的 guide 曲线 XPBD（头发 = 第二类布料，三段式不变）**；发髻是刚体壳，不归发丝线。
+
+### 11.7 F1 施工记录（2026-12-14，进行中）
+
+**已完成 ②：FLAME 模型 + 454 点拟合 + 对齐到 Anny 空间**
+
+| 步 | 做法 | 结果 |
+|---|---|---|
+| 模型 | `scripts/flame-model.py`：不装新环境、不依赖 chumpy，用自己的 Unpickler 桩读 `generic_model.pkl`；自写 5 关节 LBS + landmark embedding 68 | 零姿态 forward 与 v_template 最大差 5.5e-17；float32 2500 次迭代 63 s |
+| 拟合 | `scripts/flame-fit.py`：11 个 MediaPipe↔68 语义点 Procrustes 初始化（flip=False 残差 0.028 vs flip=True 0.085 → 不翻转），Chamfer(454→5023)+68 点 L2+betas 正则，Adam 3000 步 | 68 点误差 mean 5.89 mm / median 5.62 mm；**Chamfer p50 2.28 mm / p90 5.85 mm**；scale 4.4084 units/m（与 person2 的 0.22434 m/unit 对得上）；betas[:5] −0.117/0.229/−0.120/−0.285/0.176 |
+| 对齐 | `scripts/flame-align.py`：米坐标 ×36 个 yaw 候选（15°）ICP + Umeyama，对 `data/anny/person1/scan-head.glb`（33153 v，glTF Y-up → Anny Z-up） | best yaw 45°，s=1.0284；**中位 4.7 mm / 均值 8.8 mm / p90 18.5 mm**；aligned bounds x[−0.116,0.106] y[−0.174,0.069] z[0.593,0.926]，脸朝 Anny −y |
+| 产物 | `data/anny/flame1/fit.npz` / `fit.json`、`aligned.npz`（data/ 不入库） | |
+
+两个坑（记下来）：
+1. FLAME 的 root 旋转既放进 `pose[0]`（LBS 里绕 J0 再转一次）又乘外部 `rodrigues(rot)` → 转两次，Adam 2500 步才爬回 0.03；改成 `pose=None`（只用外部相似变换）后从 Procrustes 初值 0.030 直接收敛。
+2. Umeyama 返回 `R=U D Vt` 而调用端按行向量 `src @ R.T` 用 → 转置，ICP 看着 7.5 mm 最后整体却 34 mm；正确为 `R=Vt.T D U.T`。
+
+**下一步（F1 ③–⑥，未开始）**：③ 重烘贴图到 FLAME UV（脸/头皮分开）；④ 切缝接 Anny 104 骨（head/neck 权重手写）；⑤ 眼球用 FLAME 眼位 + 虹膜贴图；⑥ 进 `/lab/comp` 换新头；并按 §11.5 验收项回填（5023 顶点无边界环、重投影 rms≤2 px、同机位余弦 0.4906/剪影 0.8110 对比、脖子缝不裂、眼球 ≤3°、页面可见）。
