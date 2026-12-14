@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>合成预览 · person-in-scene</title>
 <meta name="description" content="阶段2 遮挡：高斯场景与人物网格同一帧互相遮挡，机位 / 漫游 / 点云三种视图，可切动作对比。">
-<link rel="stylesheet" href="/style.css?v=142">
+<link rel="stylesheet" href="/style.css?v=143">
 <script type="importmap">
 {"imports":{"three":"/vendor/three/three.module.js","three/addons/":"/vendor/three/jsm/"}}
 </script>
@@ -107,6 +107,8 @@
             <label class="cvSw"><input type="checkbox" id="cvOcc" checked> 遮挡</label>
             <label class="cvSw"><input type="checkbox" id="cvPts"> 点云</label>
             <label class="cvSw"><input type="checkbox" id="cvDepth" checked> 深度</label>
+            <label class="cvSw"><input type="checkbox" id="cvGeom" checked> 几何</label>
+            <label class="cvSw"><input type="checkbox" id="cvGeomShade"> 几何色</label>
             <span class="cvSep" aria-hidden="true"></span>
             <select id="cvClip" aria-label="动作"></select>
             <button class="btn" id="cvPlay" type="button" disabled>暂停</button>
@@ -139,7 +141,7 @@ addEventListener("unhandledrejection", function (e) { window.__bootErr.push("rej
 <script src="/panes.js?v=4"></script>
 <script src="/dock.js"></script>
 <script src="/select.js?v=3"></script>
-<script type="module" src="/comp.js?v=14"></script>
+<script type="module" src="/comp.js?v=17"></script>
 <script>
   fetch("/api/state", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (s) {
     var g = s.gpu || {};

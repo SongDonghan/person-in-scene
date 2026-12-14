@@ -1,6 +1,6 @@
 // 合成预览页（阶段2 遮挡）：把 comp-view.js 的渲染器接到三页签上。
 // 三个页签：新建（选对位结果 + 动作）→ 运行（打包/读数/日志）→ 查看（实时合成画面）。
-import { createCompViewer } from "/comp-view.js?v=27";
+import { createCompViewer } from "/comp-view.js?v=32";
 
 var $ = function (id) { return document.getElementById(id); };
 function txt(el, s) { if (el) { el.textContent = s; } }
@@ -213,15 +213,45 @@ function loadRuntime(p) {
   if ($("cvPts")) { v.setPoints($("cvPts").checked); }
   if ($("cvDist")) { v.setDepth(parseFloat($("cvDist").value) || 0); }
   if ($("cvLat")) { v.setLateral(parseFloat($("cvLat").value) || 0); }
+  var depthReady = null;
+  if (p.depth && p.depth.url) {
+    if ($("cvDepth")) { v.setDepthOn($("cvDepth").checked); }
+    depthReady = v.loadDepth(p.depth.url, p.depth.meta).then(function (info) {
+      var m = p.depth.meta || {};
+      logline("深度挡板 " + info.cols + "×" + info.rows + " 格 · 锚定 scale " + fmt(m.scale, 2)
+        + " · abs_rel " + fmt((m.abs_rel || 0) * 100, 1) + "%");
+    }).catch(function (err) {
+      logline("!! 深度挡板：" + (err && err.message ? err.message : err));
+    });
+  } else {
+    logline("没有 DP2 深度，遮挡退回稀疏点云挡板");
+  }
+  // 几何代理（阶段 1 的 TSDF mesh）：多视一致，漫游到别的机位也成立
+  if ($("cvGeom")) { v.setGeomOn($("cvGeom").checked); }
+  if ($("cvGeomShade")) { v.setGeomShade($("cvGeomShade").checked); }
+  var geomReady = null;
+  if (p.geom && p.geom.url) {
+    geomReady = v.loadGeom(p.geom.url).then(function (info) {
+      logline("几何代理 " + info.triangles + " 三角形 · " + info.vertices + " 顶点"
+        + (info.colors ? " · 带顶点色" : "") + (info.normals ? " · 带法线" : ""));
+    }).catch(function (err) {
+      logline("!! 几何代理：" + (err && err.message ? err.message : err));
+    });
+  } else {
+    logline("没有几何代理，遮挡只剩 DP2 单帧深度与点云");
+  }
   photoUrl = p.photo || null;
   v.setView(view);
   v.setBackground(view === "frame" ? photoUrl : null).then(function (ok) {
     logline(ok ? "底图已加载" : (view === "frame" ? "没有底图，只画点云" : "漫游/点云视图：底图已关"));
   });
   v.start();
-  return v.loadSplat(p.scene.url, p.scene.meta).then(function () {
-    return v.loadPerson(p.person.url, p.person);
-  });
+  return Promise.all([
+    v.loadSplat(p.scene.url, p.scene.meta),
+    v.loadPerson(p.person.url, p.person),
+    depthReady,
+    geomReady
+  ]);
 }
 
 function tickStat() {
@@ -259,6 +289,21 @@ function wire() {
   if ($("cvPts")) {
     $("cvPts").addEventListener("change", function () {
       if (viewer) { viewer.setPoints(this.checked); }
+    });
+  }
+  if ($("cvDepth")) {
+    $("cvDepth").addEventListener("change", function () {
+      if (viewer) { viewer.setDepthOn(this.checked); }
+    });
+  }
+  if ($("cvGeom")) {
+    $("cvGeom").addEventListener("change", function () {
+      if (viewer) { viewer.setGeomOn(this.checked); }
+    });
+  }
+  if ($("cvGeomShade")) {
+    $("cvGeomShade").addEventListener("change", function () {
+      if (viewer) { viewer.setGeomShade(this.checked); }
     });
   }
   $("cvPlay").addEventListener("click", function () {
@@ -330,4 +375,13 @@ function paintGpu() {
 wire();
 paintGpu();
 tickStat();
-loadOptions();
+loadOptions().then(function () {
+  // ?set=align-360_room 要能直接打开到载入好的画面：文档、验收记录里贴的都是这种链接，
+  // 之前只有下拉框、链接打开是空态，看起来像坏了。
+  var want = new URLSearchParams(location.search).get("set");
+  if (!want) { return; }
+  var sel = $("cvRun");
+  for (var i = 0; i < sel.options.length; i++) {
+    if (sel.options[i].value === want) { sel.selectedIndex = i; loadScene(); return; }
+  }
+});

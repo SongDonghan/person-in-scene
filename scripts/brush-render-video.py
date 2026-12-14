@@ -85,8 +85,11 @@ except Exception as exc:  # pragma: no cover
     raise SystemExit("需要 gsplat（nerfstudio 的依赖）：%s" % exc)
 
 
-def load_splats(ply: str, max_points: int = 900000, clip: float = 2.2):
-    s = filtered(read_ply(ply))
+def load_splats(ply: str, max_points: int = 900000, clip: float = 2.2, max_radius: float = 0.5):
+    # max_radius 是「单个高斯的半径上限」（场景单位）。Brush 的导出里有一小撮半径几十倍的
+    # 巨型高斯（360_room：p95 0.08 但 p98 8.45），它们就是环绕视频里那层灰烟，
+    # 0.5 的默认值（≈2 m）根本拦不住，拍室内要压到 0.1 量级。
+    s = filtered(read_ply(ply), max_radius=max_radius)
     xyz = s["xyz"]
     # Brush 训练里留了大量浮空长尾（实测 360_garden 30k：整云 p90 距离 400+，而真正的花园半径只有 ~11）。
     # 中心用「高不透明度核」的中位数，半径用核的 p85，只保留 clip 倍半径内的点；否则镜头只能看到一片草皮。
@@ -278,6 +281,8 @@ def main() -> int:
                     help="环绕相机的仰角（度）。<0 = 用训练相机的仰角中位数（站得太高会看到训练视角外的浮空拖影）")
     ap.add_argument("--dist-scale", type=float, default=0.0, help="0 = 有 transforms.json 用 1.0，否则 2.2")
     ap.add_argument("--clip", type=float, default=2.2, help="保留核心半径的多少倍（裁浮空长尾）")
+    ap.add_argument("--max-radius", type=float, default=0.5,
+                    help="单个高斯的半径上限（场景单位）；室内建议 0.1–0.15，否则会起灰烟")
     ap.add_argument("--exposure", type=float, default=1.0)
     ap.add_argument("--gamma", type=float, default=1.0,
                     help="额外 gamma。Brush 的颜色已是显示值，默认 1.0（不做变换）；填 2.2 只会发灰")
@@ -288,7 +293,7 @@ def main() -> int:
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     t0 = time.time()
-    splats = load_splats(args.ply, clip=args.clip)
+    splats = load_splats(args.ply, clip=args.clip, max_radius=args.max_radius)
     data_dir = args.data or guess_data_dir(args.ply)
     poses = read_poses(data_dir)
     if poses:

@@ -102,7 +102,10 @@
       "  vec4 mv = uView * vec4(P.xyz, 1.0);",
       "  float z = -mv.z;",
       "  if (z < 0.05) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vColor = vec4(0.0); vCorner = vec2(0.0); return; }",
+      // uFlat==2 是「四元数排布试错」开关（?rs=1）：Brush 的 PLY 到底存 (w,x,y,z) 还是
+      // (x,y,z,w) 没有文档，两边一换，椭圆就从「竖着拉成面条」变成正确的法向扁片。
       "  float w = Q.x, x = Q.y, y = Q.z, zz = Q.w;",
+      "  if (uFlat == 2) { w = Q.w; x = Q.x; y = Q.y; zz = Q.z; }",
       // mat3 的参数是「列」，四元数转矩阵要按列写，否则拿到的是 R 的转置（椭圆朝向全乱）
       "  mat3 R = mat3(",
       "    1.0 - 2.0 * (y * y + zz * zz), 2.0 * (x * y + w * zz), 2.0 * (x * zz - w * y),",
@@ -304,6 +307,7 @@
     function draw() {
       if (!G || !COUNT || !visible) return;
       var flat = String(location.search).indexOf("ps=1") >= 0;
+      var swap = String(location.search).indexOf("rs=1") >= 0;
       var gl = G.gl;
       var w = canvas.clientWidth || 1, h = canvas.clientHeight || 1;
       var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -327,7 +331,7 @@
       gl.uniform2f(G.uni.uScreen, pw, ph);
       gl.uniform1f(G.uni.uFocal, 0.5 * ph / Math.tan(FOV / 2));
       gl.uniform1i(G.uni.uW, TEXW);
-      gl.uniform1i(G.uni.uFlat, flat ? 1 : 0);
+      gl.uniform1i(G.uni.uFlat, flat ? 1 : (swap ? 2 : 0));
       var binds = [[G.tex.pos, G.uni.uPos, 0], [G.tex.scl, G.uni.uScl, 1],
                    [G.tex.rot, G.uni.uRot, 2], [G.tex.col, G.uni.uCol, 3],
                    [G.tex.order, G.uni.uOrder, 4]];

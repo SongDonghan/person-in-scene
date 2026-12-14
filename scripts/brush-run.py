@@ -84,6 +84,8 @@ def main() -> int:
     ap.add_argument("--max-resolution", type=int, default=640)
     ap.add_argument("--eval-every", type=int, default=None,
                     help="默认取总步数的 1/10（最少 500）")
+    ap.add_argument("--max-splats", type=int, default=1500000,
+                    help="高斯上限；8 GB 显存下 1.5 M 是实测安全线")
     ap.add_argument("--echo", action="store_true")
     args = ap.parse_args()
 
@@ -119,6 +121,7 @@ def main() -> int:
         "--export-every", str(export_every),
         "--export-path", str(run_dir),
         "--export-name", "export_{iter}.ply",
+        "--max-splats", str(args.max_splats),
     ]
     base = {"model": "brush", "data": str(args.data).replace("\\", "/"),
             "iters": args.iters, "experiment": exp, "run_dir": str(run_dir),

@@ -43,3 +43,9 @@ Thumbs.db
 # seg 虚拟环境与 dp2 产物（本地生成，不入库）
 .venv-seg/
 results/dp2-infer/
+
+# 几何代理 mesh / Brush 转出的高斯 / 环绕视频抽帧（脚本可重建，体积大）
+results/*/geom/
+results/*/comp/brush/
+results/*/*_frames/
+results/*/geom_test/

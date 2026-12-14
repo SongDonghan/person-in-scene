@@ -1120,19 +1120,62 @@ def comp_payload(set_name: str, action: str) -> dict:
             depth = {"url": "/comp/depth.bin?set=" + quote(d.name), "meta": dmeta}
     except Exception as exc:
         log = log + ["-- 深度挡板异常：%s" % exc]
-    # C 档：DP2 311 帧融合出的稠密点云在就优先用它（漫游/点云视图靠它才不稀）
-    scene_url = "/comp/splat.bin?set=" + quote(d.name)
-    fused_dir = d / "comp" / "fused"
+    # 几何代理（阶段 1 产物）：多视一致的 mesh，是真正的「深度权威」，
+    # 比单帧 DP2 深度挡板多一个好处——漫游到别的机位也成立。
+    geom = None
     try:
-        fmeta = json.loads((fused_dir / "meta.json").read_text(encoding="utf-8"))
-        if (fused_dir / "splat.bin").exists():
+        gdir = d / "geom"
+        if (gdir / "mesh.bin").exists():
+            gm = {}
+            gmetap = gdir / "meta.json"
+            if gmetap.exists():
+                gm = json.loads(gmetap.read_text(encoding="utf-8"))
+            mesh_info = gm.get("mesh") or {}
+            dchk = gm.get("depth_check") or {}
+            geom = {
+                "url": "/comp/geom.bin?set=" + quote(d.name),
+                "vertices": mesh_info.get("vertices"),
+                "triangles": mesh_info.get("triangles"),
+                "voxel_cm": gm.get("voxel_cm"),
+                "depth_check": dchk,
+                "ground": gm.get("ground") or {},
+            }
+            log = log + ["几何代理 %s 三角形 · 中位深度误差 %.1f cm · 地面 RMS %s cm"
+                         % (mesh_info.get("triangles"),
+                            (dchk.get("err_m_p50") or 0) * 100,
+                            "—" if not (gm.get("ground") or {}).get("rms_m")
+                            else "%.2f" % ((gm.get("ground") or {})["rms_m"] * 100))]
+    except Exception as exc:
+        log = log + ["-- 几何代理异常：%s" % exc]
+    # 场景高斯的三档优先级：Brush 真训出来的 > DP2 融合点云 > composite 稀疏点。
+    # 前两者都是「数据」，但只有 Brush 那档是学出来的外观；DP2 融合点近看是一团糊，
+    # 所以只要训练产物在就优先用它（results/<align>/comp/brush/ 由 brush-to-comp.py 生成）。
+    scene_url = "/comp/splat.bin?set=" + quote(d.name)
+    brush_dir = d / "comp" / "brush"
+    fused_dir = d / "comp" / "fused"
+    # 先判文件在不在、再读 meta：顺序反了会把「没有 brush 目录」的 FileNotFoundError
+    # 当成「brush 坏了」，一路掉到 fused 档，看起来像是优先级没生效。
+    if (brush_dir / "splat.bin").exists():
+        try:
+            bmeta = json.loads((brush_dir / "meta.json").read_text(encoding="utf-8"))
+            scene_url = "/comp/brush.bin?set=" + quote(d.name)
+            meta = bmeta
+            log = log + ["训练高斯 %d 点 · %s · 视点球半径 %.2f 单位"
+                         % (bmeta.get("count") or 0,
+                            bmeta.get("brush_ply") or "brush",
+                            bmeta.get("radius") or 0)]
+        except Exception as exc:
+            log = log + ["-- 训练高斯 meta 读不了：%s" % exc]
+    elif (fused_dir / "splat.bin").exists():
+        try:
+            fmeta = json.loads((fused_dir / "meta.json").read_text(encoding="utf-8"))
             scene_url = "/comp/fused.bin?set=" + quote(d.name)
             meta = fmeta
             log = log + ["稠密点云 %d 点 · DP2 %d 帧融合 · 5 cm 格密度 p50 %.1f"
                          % (fmeta.get("count") or 0, fmeta.get("frames") or 0,
                             (fmeta.get("cell_density_p50_p75_p90_p99") or [0])[0])]
-    except Exception:
-        pass
+        except Exception as exc:
+            log = log + ["-- 稠密点云 meta 读不了：%s" % exc]
     return {
         "set": d.name,
         "log": log,
@@ -1145,6 +1188,7 @@ def comp_payload(set_name: str, action: str) -> dict:
                    "foot_y": gl.get("person_foot_unit"), "yaw_deg": pl.get("yaw_deg")},
         "photo": ("/comp/photo?set=" + quote(d.name)) if ca.get("image") else None,
         "depth": depth,
+        "geom": geom,
         "camera": {"c2w": ca.get("c2w"), "width": ca.get("width"), "height": ca.get("height"),
                    "fl_x": ca.get("fl_x"), "fl_y": ca.get("fl_y"), "cx": ca.get("cx"), "cy": ca.get("cy"),
                    "frame_index": ca.get("frame_index"), "render_size": ca.get("render_size") or [896, 597],
@@ -2471,6 +2515,16 @@ class Handler(BaseHTTPRequestHandler):
             if d is None:
                 return self.send_error(404)
             return self.send_file(d / "comp" / "fused" / "splat.bin", cache="no-store")
+        if u.path == "/comp/geom.bin":
+            d = comp_run_dir((q.get("set") or [""])[0])
+            if d is None:
+                return self.send_error(404)
+            return self.send_file(d / "geom" / "mesh.bin", cache="no-store")
+        if u.path == "/comp/brush.bin":
+            d = comp_run_dir((q.get("set") or [""])[0])
+            if d is None:
+                return self.send_error(404)
+            return self.send_file(d / "comp" / "brush" / "splat.bin", cache="no-store")
         if u.path == "/comp/photo":
             d = comp_run_dir((q.get("set") or [""])[0])
             if d is None:

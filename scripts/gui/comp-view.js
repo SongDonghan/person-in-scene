@@ -13,10 +13,12 @@ const FAR = 300;
 const SPLAT_VS = [
   "attribute float aRadius;",
   "attribute vec3 aColor;",
+  "attribute float aOpacity;",
   "uniform float uFocal;",
   "uniform float uScale;",
   "uniform float uBias;",
   "varying vec3 vColor;",
+  "varying float vAlpha;",
   "void main() {",
   "  vec4 mv = modelViewMatrix * vec4(position, 1.0);",
   "  float d = max(0.05, -mv.z);",
@@ -24,17 +26,23 @@ const SPLAT_VS = [
   "  gl_Position = projectionMatrix * mvB;",
   "  gl_PointSize = clamp(uScale * aRadius * uFocal / d, 1.0, 64.0);",
   "  vColor = aColor;",
+  "  vAlpha = aOpacity;",
   "}"
 ].join("\n");
 
 const SPLAT_FS = [
   "precision highp float;",
   "varying vec3 vColor;",
+  "varying float vAlpha;",
   "void main() {",
   "  vec2 p = gl_PointCoord * 2.0 - 1.0;",
-  "  if (dot(p, p) > 1.0) { discard; }",
-  // 点云本身很稀，稍微提亮一点，暗部才不至于在黑底上消失
-  "  gl_FragColor = vec4(vColor * 1.15, 1.0);",
+  "  float r2 = dot(p, p);",
+  "  if (r2 > 1.0) { discard; }",
+  // 这一步只是「不透明圆点」，真正的 3DGS 画质在 /splat（splat-view.js 的 EWA 光栅器）：
+  // 这里要的是能写深度、能跟几何与人物互相遮挡，画质排在其次。
+  // 之前试过 exp(-4.5 r²) + alpha 混合，没有排序就是一层灰雾，比圆点还难看，已退回。
+  "  float a = vAlpha * (1.0 - 0.55 * r2);",
+  "  gl_FragColor = vec4(vColor * 1.15, a);",
   "}"
 ].join("\n");
 
@@ -59,9 +67,11 @@ export function createCompViewer(canvas) {
   camera.matrixAutoUpdate = false;
   camera.matrixWorldAutoUpdate = false;
 
-  // anny 的 GLB 是 PBR 材质，没灯会黑成剪影
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x30303c, 2.4));
-  const key = new THREE.DirectionalLight(0xffffff, 1.5);
+  // anny 的 GLB 是 PBR 材质，没灯会黑成剪影；但 three 的「物理正确」灯下
+  // 2.4 + 1.5 会把皮肤压成一片死白，人看着像石膏。1.2 / 0.9 更接近照片里
+  // 室内漫射光下的亮度。
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x30303c, 1.2));
+  const key = new THREE.DirectionalLight(0xffffff, 0.9);
   key.position.set(1.0, 1.6, 2.2);
   scene.add(key);
 
@@ -280,6 +290,7 @@ export function createCompViewer(canvas) {
         const pos = new Float32Array(n * 3);
         const rad = new Float32Array(n);
         const col = new Float32Array(n * 3);
+        const opa = new Float32Array(n);
         for (let i = 0; i < n; i++) {
           const o = i * 32;
           pos[i * 3] = dv.getFloat32(o, true);
@@ -292,6 +303,7 @@ export function createCompViewer(canvas) {
           col[i * 3] = dv.getUint8(o + 28) / 255;
           col[i * 3 + 1] = dv.getUint8(o + 29) / 255;
           col[i * 3 + 2] = dv.getUint8(o + 30) / 255;
+          opa[i] = dv.getUint8(o + 31) / 255;
         }
         if (m && m.up && m.up.length === 3) {
           up.set(m.up[0], m.up[1], m.up[2]);
@@ -306,9 +318,9 @@ export function createCompViewer(canvas) {
             uniforms: { uFocal: { value: 1000 }, uScale: { value: splatScale }, uBias: { value: 0.0 } },
             vertexShader: SPLAT_VS,
             fragmentShader: SPLAT_FS,
-            transparent: false,
+            transparent: true,
             depthTest: true,
-            depthWrite: true,
+            depthWrite: false,
             colorWrite: showPts
           });
         }
@@ -322,6 +334,7 @@ export function createCompViewer(canvas) {
         g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
         g.setAttribute("aRadius", new THREE.BufferAttribute(rad, 1));
         g.setAttribute("aColor", new THREE.BufferAttribute(col, 3));
+        g.setAttribute("aOpacity", new THREE.BufferAttribute(opa, 1));
         g.computeBoundingSphere();
         splat = new THREE.Points(g, splatMat);
         splat.frustumCulled = false;
@@ -361,6 +374,166 @@ export function createCompViewer(canvas) {
     splatScale = Math.max(0.2, Math.min(4, Number(v) || 1));
     if (splatMat) { splatMat.uniforms.uScale.value = splatScale; }
   }
+
+  /* ---------- DP2 深度挡板：一张贴着机位的深度网格 ---------- */
+  let depthMesh = null;
+  let depthMeta = null;
+  let depthOn = true;          // 有深度资源就默认开
+  let depthCount = 0;
+  const DEPTH_COLS_MAX = 640;
+
+  // 一帧 DP2 深度（float32 行主序、场景单位、相机 z）→ 网格顶点。
+  // 顶点直接放在相机空间（x 右、y 上、z 朝后），每帧把 matrixWorld 贴成相机的，
+  // 于是它恒等于「以 composite 机位看出去的那张深度图」，人物在同一个深度缓冲里被切。
+  function buildDepthMesh(depth, meta) {
+    const W = Math.max(2, meta.width | 0);
+    const H = Math.max(2, meta.height | 0);
+    if (!depth || depth.length < W * H) { throw new Error("深度数据与 meta 尺寸不符"); }
+    const cols = Math.min(DEPTH_COLS_MAX, Math.max(160, Math.round(W / 2.5)));
+    const rows = Math.max(2, Math.round(cols * H / W));
+    const fx = Number(meta.fx) || 1;
+    const fy = Number(meta.fy) || fx;
+    const cx = Number(meta.cx);
+    const cy = Number(meta.cy);
+    const pos = new Float32Array(cols * rows * 3);
+    for (let r = 0; r < rows; r++) {
+      const v = (r / (rows - 1)) * (H - 1);
+      const iv = Math.min(H - 1, Math.max(0, Math.round(v)));
+      for (let c = 0; c < cols; c++) {
+        const u = (c / (cols - 1)) * (W - 1);
+        const iu = Math.min(W - 1, Math.max(0, Math.round(u)));
+        let d = depth[iv * W + iu];
+        // 深度缺口的像素推到最远：宁可漏出一点点，也不要凭空挡住人
+        if (!(d > 0) || !isFinite(d)) { d = FAR * 0.95; }
+        const k = (r * cols + c) * 3;
+        pos[k] = (u - cx) / fx * d;
+        pos[k + 1] = -(v - cy) / fy * d;
+        pos[k + 2] = -d;
+      }
+    }
+    const idx = new Uint32Array((cols - 1) * (rows - 1) * 6);
+    let o = 0;
+    for (let r = 0; r < rows - 1; r++) {
+      for (let c = 0; c < cols - 1; c++) {
+        const a = r * cols + c;
+        const b = a + 1;
+        const d0 = a + cols;
+        const d1 = d0 + 1;
+        idx[o++] = a; idx[o++] = d0; idx[o++] = b;
+        idx[o++] = b; idx[o++] = d0; idx[o++] = d1;
+      }
+    }
+    if (depthMesh) {
+      scene.remove(depthMesh);
+      depthMesh.geometry.dispose();
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.computeBoundingSphere();
+    const mat = new THREE.MeshBasicMaterial({
+      colorWrite: false, depthTest: true, depthWrite: true, side: THREE.DoubleSide
+    });
+    depthMesh = new THREE.Mesh(geo, mat);
+    depthMesh.matrixAutoUpdate = false;
+    depthMesh.matrixWorldAutoUpdate = false;
+    depthMesh.frustumCulled = false;
+    depthMesh.renderOrder = -6;
+    depthMesh.visible = false;
+    scene.add(depthMesh);
+    depthMeta = meta;
+    depthCount = cols * rows;
+    dirty = true;
+    return { cols: cols, rows: rows, verts: depthCount };
+  }
+
+  function loadDepth(url, meta) {
+    return fetch(url, { cache: "no-store" })
+      .then(function (r) {
+        if (!r.ok) { throw new Error("深度资源 " + r.status); }
+        return r.arrayBuffer();
+      })
+      .then(function (buf) { return buildDepthMesh(new Float32Array(buf), meta || {}); });
+  }
+
+  // 深度挡板什么时候算数：机位视图、锁定机位、遮挡开、有资源
+  function depthActive() {
+    return !!(depthMesh && depthOn && occlusion && viewMode === "frame" && lockCam);
+  }
+
+  function setDepthOn(v) { depthOn = !!v; dirty = true; }
+
+  /* ---------- 几何代理（阶段 1 的 mesh）：多视一致的深度挡板 ----------
+     和 DP2 深度挡板的分工：DP2 只在一个机位（composite 相机）成立，几何代理是
+     世界空间里的三角网，漫游到任何机位都成立。两者都写深度、都不出颜色，
+     谁离相机更近谁赢，所以可以同时开着：DP2 补几何代理在采集盲区的洞。 */
+  let geomMesh = null;
+  let geomTris = 0;
+  let geomOn = true;
+  let geomShade = false;       // 想看「墙在哪」时把几何代理上色显示（调试用）
+
+  function loadGeom(url) {
+    return fetch(url, { cache: "no-store" })
+      .then(function (r) {
+        if (!r.ok) { throw new Error("几何资源 " + r.status); }
+        return r.arrayBuffer();
+      })
+      .then(function (buf) {
+        const dv = new DataView(buf);
+        if (buf.byteLength < 44) { throw new Error("mesh.bin 太短"); }
+        const magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
+        if (magic !== "NSM1") { throw new Error("mesh.bin 魔数不是 NSM1：" + magic); }
+        const nv = dv.getUint32(8, true);
+        const nf = dv.getUint32(12, true);
+        const flags = dv.getUint32(16, true);
+        let off = 44;                       // 4 魔数 + 4×u32 头 + 6×f32 包围盒
+        const pos = new Float32Array(buf, off, nv * 3);
+        off += nv * 12;
+        let nrm = null;
+        if (flags & 1) { nrm = new Float32Array(buf, off, nv * 3); off += nv * 12; }
+        let col = null;
+        if (flags & 2) { col = new Uint8Array(buf, off, nv * 3); off += nv * 3; }
+        // 顶点色段长度不保证 4 字节对齐，索引先拷一份再建 Uint32 视图
+        const idx = new Uint32Array(buf.slice(off, off + nf * 12));
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+        if (nrm) {
+          g.setAttribute("normal", new THREE.BufferAttribute(nrm, 3));
+        } else {
+          g.computeVertexNormals();
+        }
+        if (col) {
+          // Uint8 顶点色交给 three 做归一化，省一份 float32 拷贝
+          g.setAttribute("color", new THREE.BufferAttribute(col, 3, true));
+        }
+        g.setIndex(new THREE.BufferAttribute(idx, 1));
+        g.computeBoundingSphere();
+        // 不用 Lambert：几何代理的颜色本身就是照片采样出来的，再打一遍光只会
+        // 把它压成橄榄绿（场景里的半球光地面色是深蓝灰）。Basic 直接把顶点色画出来，
+        // 亮度接近照片，作为「墙在哪」的判断依据更可信。
+        const mat = new THREE.MeshBasicMaterial({
+          vertexColors: !!col,
+          color: col ? 0xffffff : 0x9aa0aa,
+          side: THREE.DoubleSide
+        });
+        if (geomMesh) {
+          scene.remove(geomMesh);
+          geomMesh.geometry.dispose();
+          geomMesh.material.dispose();
+        }
+        geomMesh = new THREE.Mesh(g, mat);
+        geomMesh.frustumCulled = false;
+        geomMesh.renderOrder = -7;          // 在 DP2 深度挡板（−6）之前
+        geomMesh.visible = geomOn;
+        scene.add(geomMesh);
+        geomTris = nf;
+        dirty = true;
+        return { vertices: nv, triangles: nf, normals: !!nrm, colors: !!col };
+      });
+  }
+
+  function setGeomOn(v) { geomOn = !!v; dirty = true; }
+  function setGeomShade(v) { geomShade = !!v; dirty = true; }
 
   /* ---------- 人物 ---------- */
   function loadPerson(url, opts) {
@@ -568,10 +741,24 @@ export function createCompViewer(canvas) {
       renderer.render(bgScene, bgCam);
       renderer.autoClear = false;
     }
+    const depthNow = depthActive();
+    if (geomMesh) {
+      // 几何代理默认只写深度（看不见的墙）；勾「几何上色」才把它的颜色画出来
+      geomMesh.visible = geomOn && viewMode !== "points";
+      geomMesh.material.colorWrite = geomShade;
+      geomMesh.material.depthWrite = occlusion;
+    }
+    if (depthMesh) {
+      depthMesh.visible = depthNow;
+      if (depthNow) { depthMesh.matrixWorld.copy(camera.matrixWorld); }
+    }
     if (splat && splatMat) {
+      // 有 DP2 深度时点云不再兼职挡板（它只在「点云」勾选时露脸）
+      splat.visible = !(depthNow && !showPts);
       // 遮挡开：点云写深度当挡板；遮挡关：点云不写深度，人物最后画上去自然盖住
-      splatMat.colorWrite = showPts;
-      splatMat.depthWrite = occlusion;
+      // 漫游里勾了「几何色」就让位：几何代理已经是连续的墙，点云再叠上去只是黑团
+      splatMat.colorWrite = showPts && !(viewMode === "roam" && geomShade);
+      splatMat.depthWrite = occlusion && !depthNow;
       splat.renderOrder = occlusion ? -5 : -8;
     }
     if (person) { person.visible = showPerson && viewMode !== "points"; }
@@ -605,7 +792,8 @@ export function createCompViewer(canvas) {
       play: playing, eye: eyeOf(), clips: clips.length, clip: current,
       t: Math.round(time * 100) / 100,
       tris: renderer.info.render.triangles, calls: renderer.info.render.calls,
-      scale: splatScale, err: gl.getError(),
+      scale: splatScale, err: gl.getError(), depth: depthActive() ? 1 : 0, dverts: depthCount,
+      geom: geomTris, geomOn: geomOn, geomShade: geomShade,
       view: viewMode, speed: Math.round(roam.speed * 100) / 100,
       pos: [roam.pos.x, roam.pos.y, roam.pos.z].map(function (v) { return Math.round(v * 100) / 100; })
     };
@@ -656,6 +844,15 @@ export function createCompViewer(canvas) {
       return out;
     },
     setBackground: setBackground,
+    loadDepth: loadDepth,
+    setDepthOn: setDepthOn,
+    loadGeom: loadGeom,
+    setGeomOn: setGeomOn,
+    setGeomShade: setGeomShade,
+    geomInfo: function () { return geomMesh ? { triangles: geomTris, shade: geomShade } : null; },
+    depthInfo: function () {
+      return depthMeta ? { cols: depthCount, w: depthMeta.width, h: depthMeta.height, scale: depthMeta.scale } : null;
+    },
     setCamera: setCamera,
     setLock: setLock,
     setOcclusion: setOcclusion,
