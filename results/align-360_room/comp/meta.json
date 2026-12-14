@@ -1,0 +1,34 @@
+{
+ "count": 103377,
+ "bytes": 3308064,
+ "fmt": 3,
+ "source": "scene-points",
+ "point_m": 0.018,
+ "radius_unit": 0.04069634459553377,
+ "meters_per_unit": 0.44230016673230677,
+ "center": [
+  1.430682,
+  -6.026065,
+  -4.354280999999999
+ ],
+ "radius": 15.916969793071734,
+ "up": [
+  -0.020173544322001562,
+  -0.453129701638849,
+  0.8912163046097036
+ ],
+ "bounds": {
+  "min": [
+   -4.986704,
+   -20.22974,
+   -12.072026
+  ],
+  "max": [
+   7.848068,
+   8.17761,
+   3.363464
+  ]
+ },
+ "composite": "D:\\Document\\Github\\nerf-scene-demo\\results\\align-360_room\\composite.json",
+ "points": "D:\\Document\\Github\\nerf-scene-demo\\data\\ns\\360_room\\sparse_pc.ply"
+}

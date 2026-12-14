@@ -1,0 +1,33 @@
+{
+  "width": 1557,
+  "height": 1038,
+  "fx": 1586.2647187100272,
+  "fy": 1587.7413208080839,
+  "cx": 778.5,
+  "cy": 519.0,
+  "scene": "data/ns/360_room",
+  "frame_index": 56,
+  "image": "DSCF4723.JPG",
+  "model": "DepthPro2-B",
+  "units": "scene",
+  "scale": 2.0704268045206797,
+  "shift": 0.0,
+  "anchor": {
+    "n": 41867,
+    "ratio_p10": 1.7479075578218115,
+    "ratio_p50": 2.0704268045206797,
+    "ratio_p90": 2.5673093041397017,
+    "abs_rel_no_shift": 0.04469650051503169,
+    "abs_rel_with_shift": 0.044696428604950246
+  },
+  "abs_rel": 0.04469650051503169,
+  "ordinal_error": 0.1432521791403667,
+  "coverage": 1.0,
+  "coverage_person_box": 1.0,
+  "depth_min": 4.99263858795166,
+  "depth_max": 22.247432708740234,
+  "bytes": 6464664,
+  "seconds": 18.69,
+  "infer_seconds": 18.25,
+  "source": "results/align-360_room/composite.json"
+}

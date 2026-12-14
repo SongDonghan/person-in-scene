@@ -315,4 +315,30 @@
 1. FLAME 的 root 旋转既放进 `pose[0]`（LBS 里绕 J0 再转一次）又乘外部 `rodrigues(rot)` → 转两次，Adam 2500 步才爬回 0.03；改成 `pose=None`（只用外部相似变换）后从 Procrustes 初值 0.030 直接收敛。
 2. Umeyama 返回 `R=U D Vt` 而调用端按行向量 `src @ R.T` 用 → 转置，ICP 看着 7.5 mm 最后整体却 34 mm；正确为 `R=Vt.T D U.T`。
 
-**下一步（F1 ③–⑥，未开始）**：③ 重烘贴图到 FLAME UV（脸/头皮分开）；④ 切缝接 Anny 104 骨（head/neck 权重手写）；⑤ 眼球用 FLAME 眼位 + 虹膜贴图；⑥ 进 `/lab/comp` 换新头；并按 §11.5 验收项回填（5023 顶点无边界环、重投影 rms≤2 px、同机位余弦 0.4906/剪影 0.8110 对比、脖子缝不裂、眼球 ≤3°、页面可见）。
+**F1 ③–⑥ 施工记录（2026-12-14 晚）**
+
+| 步 | 做法 | 结果 |
+|---|---|---|
+| ③ 重烘贴图 | `scripts/flame-bake.py`：head_template.obj 的 UV（1024²）光栅化 → 每纹素取 FLAME-aligned 3D 点 → KD-tree 从 `scan-head.glb` 的 COLOR_0 取 k=4 最近顶点中值；先剔除 306 个哨兵灰顶点 | coverage **89.73%**（940,901 texel）；采样距 p50 7.94 mm / p90 51.4 mm / p99 94.8 mm（后脑勺没观测所以远）；`flame-albedo-1024.png` RGBA（未覆盖 α=0）；白斑已修掉。**注意**：COLOR_0 是照片色带暖光，烘出的脸比 Anny 身体深、偏橙 —— 色调未对齐 |
+| ④ 切缝 + 权重 | `scripts/flame-head.py`：AnnyBody 切 z_anny>0.655 的 1101 个三角形（19223→18122，留 54358 顶点）＋ FLAME 5023 顶点（UV 拆 5118）/9976 面；权重 = 最近 AnnyBody 顶点的 JOINTS_0/WEIGHTS_0；眼球 578+578 顶点改 eye.L(102)/eye.R(103) 权重 1；脖子边界（z<0.70）42 条边 43 顶点 → 竖直裙边 84 三角形落到 z=0.612 | 产出 `data/anny/person1/walk_flame_fit_tex.glb`（18.86 MB，源 15.04 MB）；`data/anny/flame1/head-build.json` 记了计数 |
+| ⑤ 虹膜 | `scripts/flame-iris.py`：每颗眼球 1088 三角 / ≈15430 纹素；**注视方向 = 球心→`*_eye_region` 质心 (±0.43,−0.90,−0.06)**（取 (0,−1,0) 差 26°，正好等于虹膜半径，只会看见白眼球）；iris 26.5° / pupil 9°，径向纤维、limbus | 写回同一张 albedo；`flame-iris.json`。眼球是 546 顶点×2 的整球，默认注视在 −y 略外展 |
+| ⑥ 页面 | `/api/comp/options` 的 actions 只收录 `*_fit_tex.glb` → 输出改名 `walk_flame_fit_tex.glb`（并顺手把 `comp_options()` 改成也收 `*_flame.glb`）；页面下拉 `#cvAction` 选它再点「载入合成」 | `cvRunPerson` = `walk_flame_fit_tex.glb · 1.73 m`；SkinnedMesh：AnnyBody_1/AnnySkin 54358 + AnnyBody_2/FlameSkin 5161；fps 165、tris 774415 |
+
+**这一轮踩的坑**（都会再遇到的）
+1. **页面自己会把人物换回旧头**：`comp.js` 的 `loadScene()` 在每次加载时用 `#cvAction` 的当前值（默认第一项 `walk_fit_tex.glb`）调 `/api/comp/scene?set&action=`，把 `composite.json` 的 person.glb 又写回去。所以只改 composite.json / data 是没用的（之前几轮“FLAME 已在页上”的截图其实是旧 Anny 头）。要么让新 glb 出现在 actions 列表（文件名以 `_fit_tex.glb` 结尾），要么在页面里选它再载入。
+2. **浏览器缓存**：同一个 URL 重发 glb 不生效 → CDP `Network.setCacheDisabled(true)` 后再点「载入合成」才拿到新版。
+3. `flame-iris.py` 的重心坐标第一版把 `v2` 写成 `np.array([gx,gy])` → 形状 (2,H,W)，报 `cannot reshape array of size 66 into shape (11,9,3)`，改标量式后过。
+4. 去重边的坑：AnnyBody 是 triangle soup（几乎无共享边）；FLAME 的边界要用「uv 拆分后的顶点」去数（脖子 42 边）。
+
+**§11.5 验收现状（诚实版）**
+
+| 判据 | 状态 |
+|---|---|
+| 新头是 FLAME、无火山口 | ✓ 5023 顶点 9976 面进 GLB；头顶是 FLAME 的封闭头皮，不再有 878 边界边那个洞 |
+| 特征点重投影 rms ≤ 2 px | ✗ 还没重测（只有拟合前的基线 1.79 px 和 68 点 5.89 mm） |
+| 同机位余弦 0.4906 / 剪影 0.8110 对比 | ✗ 未测 |
+| 脖子接缝无洞、任意头颈姿态不裂 | 半：静止时前面已闭合（裙边）；但裙边/颈貼图在页面出现一条**浅白横带 + 黑细线**，外观不过关；姿态未测 |
+| 眼球可动 ≤3°、高光跟动 | 半：虹膜贴图、eye.L/eye.R 权重已做；但 578×385 画布上眼球只有 ~4 px，mipmap 平均后仍是一片白；页面材质无光照，「主光转 30°」不适用；未做转动测试 |
+| `/lab/comp` 能看到新头 | ✓ 选 `walk_flame_fit_tex.glb` 后（不是默认项） |
+
+**结论：F1 ③–⑥ 代码链路已打通、新头真的进页面，但 §11.5 还没全过**。剩余接口修复：肤色对齐（对齐 Anny 肤色或按片归一化）、裙边外观、重投影/余弦复测、眼球转动与高光口径。下一步仍可以先做 R2（3DGS 体检，不卡 F1），F1 的遗留项挂账。

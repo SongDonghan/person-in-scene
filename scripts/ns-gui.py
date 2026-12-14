@@ -1038,7 +1038,8 @@ def comp_options() -> dict:
             for g in sorted(d.glob("*.glb")):
                 # 只列带贴图的成品（*_fit_tex.glb）：中间文件 dance_hiphop.glb / walk.glb 没 uv 图，
                 # 合成出来是一尊灰石膏像。
-                if g.name.startswith("scan-head") or not g.name.endswith("_fit_tex.glb"):
+                # *_flame.glb = FLAME 头替换版（scripts/flame-head.py 产物），同样带贴图，一并列出。
+                if g.name.startswith("scan-head") or not (g.name.endswith("_fit_tex.glb") or g.name.endswith("_flame.glb")):
                     continue
                 actions.append({"name": g.name, "path": "data/anny/%s/%s" % (d.name, g.name),
                                 "person": d.name})
