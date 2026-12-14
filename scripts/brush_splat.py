@@ -265,6 +265,29 @@ def pack_splats(splats: dict, out_dir: str | Path, max_points: int = 400000,
         "stride": STRIDE,
         "bytes": int(buf.nbytes),
     }
+    # 真实内参：/splat 页按 fov=45° 画的话视场比训练相机宽一截，叠不上原照片。
+    # 带上 fl_y/h，前端就能把投影还原成拍摄当时的那台相机。
+    try:
+        tf = json.loads((Path(data_dir) / "transforms.json").read_text(encoding="utf-8")) if data_dir else {}
+    except Exception:
+        tf = {}
+    if tf.get("fl_y") and tf.get("h"):
+        meta["fl_y"] = round(float(tf["fl_y"]), 3)
+        meta["h"] = int(tf["h"])
+        meta["w"] = int(tf.get("w") or 0)
+    # 初始机位：没有真实位姿时前端只能退化成「场景中心 + 1.35 半径」的一个点，那一点常常
+    # 正好落在墙里；高斯屏幕半径按 1/z 放大，整面墙就被拉成长条面条（2026-12-14 实测）。
+    frames = tf.get("frames") or []
+    if frames:
+        step = max(1, len(frames) // 32)
+        views = []
+        for i in range(0, len(frames), step):
+            m = frames[i].get("transform_matrix")
+            if m:
+                views.append([round(float(v), 6) for row in m[:3] for v in row])
+        if views:
+            meta["views"] = views[:32]
+            meta["view_count"] = len(meta["views"])
     (out / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     return meta
 

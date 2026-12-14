@@ -568,6 +568,9 @@ def splat_steps(run_dir: Path) -> list:
                           "bytes": meta["bytes"], "count": meta.get("count"),
                           "center": meta.get("center"), "radius": meta.get("radius"),
                           "up": meta.get("up"), "views": meta.get("views"),
+                          # 真实内参（fl_y/h/w）要原样带出去：前端拿它算视场，否则按 45°
+                          # 画出来比原照片宽一截，同一机位永远叠不上。
+                          "fl_y": meta.get("fl_y"), "h": meta.get("h"), "w": meta.get("w"),
                           "title": meta.get("title") or meta.get("source") or ("export_%05d" % step)})
         items.sort(key=lambda it: it["step"])
         return items, sorted(stale, reverse=True)

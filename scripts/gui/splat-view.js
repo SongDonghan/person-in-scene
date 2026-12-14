@@ -13,6 +13,7 @@
   var TEXW = 2048;      // 属性纹理宽度（每行这么多个高斯）
   var BINS = 768;       // 深度分桶数（计数排序）
   var FOV = Math.PI / 4;
+  var FOVY = FOV;        // 有 meta.fl_y/h 时换成拍摄那台相机的真实纵向视场
 
   function createSplatViewer(canvasId) {
     var canvas = document.getElementById(canvasId);
@@ -130,8 +131,15 @@
       "  vec2 v1 = (abs(b) > 1e-7) ? normalize(vec2(l1 - d, b)) : ((a >= d) ? vec2(1.0, 0.0) : vec2(0.0, 1.0));",
       "  vec2 v2 = vec2(-v1.y, v1.x);",
       "  float rmax = 0.16 * min(uScreen.x, uScreen.y);",
-      "  float r1 = clamp(3.0 * sqrt(max(l1, 0.0)), 0.6, rmax);",
-      "  float r2 = clamp(3.0 * sqrt(max(l2, 0.0)), 0.6, rmax);",
+      "  float r1r = 3.0 * sqrt(max(l1, 0.0));",
+      "  float r2r = 3.0 * sqrt(max(l2, 0.0));",
+      "  float r1 = clamp(r1r, 0.6, rmax);",
+      "  float r2 = clamp(r2r, 0.6, rmax);",
+      // 屏幕半径被 rmax 截断时按「面积比」补回透明度：不补的话，一颗半径 3000 px 的
+      // 「墙」高斯会被画成一块 138 px 的实心灰片，整面墙看着像抹了一层烟。
+      "  float areaRaw = max(r1r * r2r, 1e-3);",
+      "  float areaCut = r1 * r2;",
+      "  float keep = clamp(areaCut / areaRaw, 0.0, 1.0);",
       "  if (uFlat == 1) { v1 = vec2(1.0, 0.0); v2 = vec2(0.0, 1.0); r1 = 3.0; r2 = 3.0; }",
       "  vec2 c;",
       "  if (gl_VertexID == 0) c = vec2(-1.0, -1.0);",
@@ -144,7 +152,7 @@
       "  vec2 ndc = clip.xy / clip.w;",
       "  vec2 px = ndc * 0.5 * uScreen + c.x * r1 * v1 + c.y * r2 * v2;",
       "  gl_Position = vec4(px / (0.5 * uScreen) * clip.w, clip.z, clip.w);",
-      "  vColor = vec4(C.rgb, P.a);",
+      "  vColor = vec4(C.rgb, P.a * mix(1.0, keep, 0.92));",
       "  vCorner = c;",
       "}"
     ].join("\n");
@@ -317,7 +325,7 @@
       sortSplats(cam.eye, cam.fwd);
       var near = Math.max((META.radius || 1) * 0.005, 0.01);
       var far = near + (META.radius || 10) * 60;
-      var proj = perspective(FOV, pw / ph, near, far);
+      var proj = perspective(FOVY, pw / ph, near, far);
       var view = lookAt(cam.eye, cam.target, UP);
       gl.viewport(0, 0, pw, ph);
       gl.clearColor(0.043, 0.043, 0.086, 1);
@@ -329,7 +337,7 @@
       gl.uniformMatrix4fv(G.uni.uView, false, view);
       gl.uniformMatrix4fv(G.uni.uProj, false, proj);
       gl.uniform2f(G.uni.uScreen, pw, ph);
-      gl.uniform1f(G.uni.uFocal, 0.5 * ph / Math.tan(FOV / 2));
+      gl.uniform1f(G.uni.uFocal, 0.5 * ph / Math.tan(FOVY / 2));
       gl.uniform1i(G.uni.uW, TEXW);
       gl.uniform1i(G.uni.uFlat, flat ? 1 : (swap ? 2 : 0));
       var binds = [[G.tex.pos, G.uni.uPos, 0], [G.tex.scl, G.uni.uScl, 1],
@@ -492,6 +500,11 @@
 
     function load(url, meta) {
       META = meta || {};
+      // 数据集带了真实内参就照着它画：fov 用 2*atan(h/2/fl_y)，和训练时那台相机一致，
+      // 这样同一机位的泼溅渲染与原照片能像素级对上，才谈得上「投影是对的」。
+      FOVY = (META.fl_y && META.h) ? 2 * Math.atan(0.5 * META.h / META.fl_y) : FOV;
+      window.__splatMeta = META;
+      window.__splatFov = FOVY;
       if (String(location.search).indexOf("debug=1") >= 0) window.__splatDebug = true;
       if (!G) {
         G = initGL();

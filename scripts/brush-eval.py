@@ -159,13 +159,17 @@ def main() -> int:
 
     rows: list[tuple[np.ndarray, np.ndarray]] = []
     meta_rows = []
-    for img in sorted(edir.glob("frame_*.png")):
+    # Brush 的 eval 落盘命名跟着数据集走：transforms.json 里 file_path 是 images/DSCF4667.JPG
+    # 时，它写 eval_30000/DSCF4667.png，而不是 frame_00001.png。两种都收。
+    by_stem = {Path(f["file_path"]).stem: i for i, f in enumerate(frames)}
+    for img in sorted(edir.glob("*.png")):
         m = re.fullmatch(r"frame_(\d+)", img.stem)
-        if not m:
-            continue
-        # Brush 的 eval 帧号是 1-based 的图像序号：frame_00012.png 对应 images/ 里第 12 张
-        # （30k/8k 两轮实测：frame_00012 与 images/frame_00012.png 的 PSNR 明显高于其它帧）。
-        idx = int(m.group(1)) - 1
+        if m:
+            # Brush 的 eval 帧号是 1-based 的图像序号：frame_00012.png 对应 images/ 里第 12 张
+            # （30k/8k 两轮实测：frame_00012 与 images/frame_00012.png 的 PSNR 明显高于其它帧）。
+            idx = int(m.group(1)) - 1
+        else:
+            idx = by_stem.get(img.stem, -1)
         if idx < 0 or idx >= len(frames):
             print("[跳过] 索引越界 %s" % img.name)
             continue

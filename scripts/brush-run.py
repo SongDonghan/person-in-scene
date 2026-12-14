@@ -28,6 +28,30 @@ def parse_step(name: str, prefix: str):
     return int(m.group(1)) if m else None
 
 
+def _camera_views(data: str, want: int = 32) -> list:
+    """取前 want 个训练相机的位姿（3x4 行主序，12 个数）。
+
+    /splat 页没有真实位姿时会退化成「场景中心 + 1.35 半径」的一个点，那一点常常正好落在
+    墙里，高斯屏幕半径按 1/z 放大，于是满屏面条。把位姿塞进 meta，页面就从这个位置开机。
+    """
+    if not data:
+        return []
+    try:
+        tf = json.loads((ROOT / data / "transforms.json").read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    frames = tf.get("frames") or []
+    if not frames:
+        return []
+    step = max(1, len(frames) // want)
+    out = []
+    for i in range(0, len(frames), step):
+        m = frames[i].get("transform_matrix")
+        if m:
+            out.append([round(float(v), 6) for row in m[:3] for v in row])
+    return out[:want]
+
+
 def make_splat(run_dir: Path, ply: Path, step: int, log) -> bool:
     """把一次 export 的 PLY 转成 GUI 实时区块能直接画的高斯云（24 字节/点）。
 
@@ -64,6 +88,11 @@ def make_splat(run_dir: Path, ply: Path, step: int, log) -> bool:
     except Exception:
         return False
     meta["title"] = ply.stem
+    if not meta.get("views"):
+        views = _camera_views(data)
+        if views:
+            meta["views"] = views
+            meta["view_count"] = len(views)
     metap.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     log.write("[brush] %s → 高斯云 %d 点（%.1fs）\n"
               % (ply.stem, meta.get("count") or 0, time.time() - t0))
