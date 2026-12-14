@@ -1338,15 +1338,23 @@ cd nerf-scene-demo
 点「开始合成」→ `POST /api/compose/run`（body：dataset / person / camera_height / fill / yaw / frame / distance / width / samples）→ 返回 `{ok, set}`，页面切到「运行」页签，每 700 ms 轮询 `GET /api/compose/status?set=`。
 
 - 进度条 `#cmpProgFill` + `#cmpProgPct` + `#cmpProgText`（「当前步骤 · 用时 x s」）。
-- 五步清单 `#cmpSteps`：读场景元数据 → 读人物元数据 → 单帧硬对位 → 打包场景点云 → DP2 深度挡板；每步有 ✓/…/✗ 状态、耗时、一行结果 note。
-- 参数值 `#cmpValues`：逐个 `div.figtile`（dt/dd）显示已产出的数字 —— 相机高度、占画比、朝向、人-相机距离、机位帧、米/单位、人物身高、地面拟合 RMS、场景点云、采样点、可见/遮挡点、输出图、场景高斯、高斯半径、深度挡板、深度模型。
+- 六步清单 `#cmpSteps`：读场景元数据 → 读人物元数据 → 单帧硬对位 → 打包场景点云 → 接 Brush 外观（3DGS）→ DP2 深度挡板；每步有 ✓/…/✗ 状态、耗时、一行结果 note（无可用的 Brush run 时第 5 步标「跳过」并保留点云兜底）。
+- 参数值 `#cmpValues`：逐个 `div.figtile`（dt/dd）显示已产出的数字 —— 相机高度、占画比、朝向、人-相机距离、机位帧、米/单位、人物身高、地面拟合 RMS、场景点云、采样点、可见/遮挡点、输出图、点云兜底高斯、兜底半径、**场景 3DGS、3DGS 中位半径、Brush 导出**、深度挡板、深度模型。
 - `#cvLog` 显示 `compose.log`；顶部四个格子 `#cvFigs` 填 状态 / 场景 / 人物 / 高斯。
 
 ### 47.3 完成与接口
 
 - 完成 → 自动 `loadScene(set, person)` 并切「查看」页（`Panes.show('view')`），之后的载入/切动作与原来一致。
-- 后端：`scripts/compose-run.py`（五步子进程：`scene-meta.py` → `person-meta.py` → `studio-align.py` → `comp-pack.py` → `dp2-depth.py`）写 `results/align-runs/<set>/progress.json`、`compose.log`、`composite.json`；`ns-gui.py` 新增 `compose_options()` / `compose_start()` / `compose_status()` 三个函数与 `COMPOSEJOB` 全局。
-- 新运行目录里：`comp/`、`align.png`、`compose.log`、`composite.json`、`person.json`、`progress.json`、`scene.json`。
+- 后端：`scripts/compose-run.py`（六步子进程：`scene-meta.py` → `person-meta.py` → `studio-align.py` → `comp-pack.py` → `brush-to-comp.py` → `dp2-depth.py`）写 `results/align-runs/<set>/progress.json`、`compose.log`、`composite.json`；`ns-gui.py` 新增 `compose_options()` / `compose_start()` / `compose_status()` 三个函数与 `COMPOSEJOB` 全局。
+- 新运行目录里：`comp/`（含 `comp/brush/splat.bin` + `meta.json`，如果该数据集有已完成的 Brush run）、`align.png`、`compose.log`、`composite.json`、`person.json`、`progress.json`、`scene.json`。
 
 **验收（2026-12-15）**：`360_room` + `data/anny/person1/walk_flame_fit_tex.glb`，机位参数全空，点「开始合成」→ 进度 3% → 63%（12 个参数值卡片已出）→ 100% 自动切「查看」；`diag.count = 102356`、`fps = 165`、`err = 0`、`window.__bootErr = []`；set `360_room-20261215-002808`。三次运行 30.7 s / 40.2 s（PowerShell POST）均成功。
 **资源版本**：`comp.js?v=20`、`style.css?v=144`。
+
+### 47.4 补丁：合成向导接上 Brush 3DGS 外观（2026-12-15）
+
+- 问题：向导产出的 set 走「漫游」档很糊——`comp_payload` 的场景三档优先级里它只命中第三档 `comp/splat.bin`（`comp-pack.py` 打的 102,356 个各向同性点球，只用来验遮挡）。已手工跑过 `brush-to-comp.py` 的 `align-360_room` 才有第一档 `comp/brush.bin`（778,960 个各向异性高斯）。
+- `scripts/compose-run.py`：在 `comp-pack` 与 `dp2-depth` 之间新增第 5 步 **`brush-comp`（接 Brush 外观 3DGS，权重 .20）**；`find_brush_run(ds)` 自动找 `outputs/_runs/<run>/status.json` 里 `model=brush`、`data` 等于当前数据集、`state=finished` 且有 `export_*.ply` 的最新 run；调 `brush-to-comp.py --run <run> --dir <新 set>`。新增 `--brush-run`（指定）与 `--no-brush`（关闭，回到点云兜底）；没有可用 run 时该步 `skipped`。进度值新增 `场景 3DGS`、`3DGS 中位半径`、`Brush 导出`。
+- `scripts/brush-to-comp.py`：新增 `--dir` 与 `resolve_align_dir(dir, set)`，现在能写 `results/align-runs/<set>/comp/brush/`（原 `--set` 只找 `results/<set>`）；`--set` 变可选。
+- `scripts/gui/comp.html`：新建页说明改六步；`docs/ROADMAP-LOCAL.md` §11.10 同步。
+- 验收：旧 set `360_room-20261215-002808` 回填 `comp/brush/` 后 reload → `diag.count = 778960`、`gsOn = true`、`err = 0`，漫游档清晰（`.tmp/brushfill-roam.png`）。端到端新跑 `360_room-20261215-020201`：41.7 s、六步 2.5→100%、`brush-comp done 778960 点 · 23.8 MB · export_30000`、`dp2-depth DepthPro2-B · abs_rel 5.55%`。

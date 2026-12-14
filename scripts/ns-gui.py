@@ -1239,7 +1239,7 @@ def compose_options() -> dict:
 
 
 def compose_start(body: dict) -> dict:
-    """「合成场景」：选场景 + 选人物 → 后台跑 scripts/compose-run.py（五步）。"""
+    """「合成场景」：选场景 + 选人物 → 后台跑 scripts/compose-run.py（六步，含接 Brush 外观）。"""
     proc = COMPOSEJOB.get("proc")
     if proc is not None and proc.poll() is None:
         return {"error": "上一次合成还在跑，等它出结果"}

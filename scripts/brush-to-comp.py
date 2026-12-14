@@ -3,7 +3,8 @@
 为什么单独一层：brush_splat.py 只负责「PLY → 32 字节/高斯」的格式转换，
 但 comp 页要的是「某次对位结果（align-*）的场景高斯」。这里只做三件事：
 挑最新一次导出、按 run 的 status.json 找回数据集、把产物落到
-results/<align>/comp/brush/，并在 meta.json 里留 source=brush 让后端认。
+该对位结果的 comp/brush/，并在 meta.json 里留 source=brush 让后端认。
+对位结果有两种落盘位置：早期 /align 的 results/<set>，合成向导的 results/align-runs/<set>。
 
 用法：
   .venv\\Scripts\\python.exe scripts\\brush-to-comp.py --run outputs/_runs/20261214-102456_brush \
@@ -21,6 +22,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RESULTS = ROOT / "results"
+
+
+def resolve_align_dir(dir_arg, set_arg):
+    """对位结果目录：早期 /align 在 results/<set>，合成向导的 set 在 results/align-runs/<set>。"""
+    if dir_arg:
+        d = Path(dir_arg)
+        return d.resolve() if d.is_absolute() else (ROOT / d).resolve()
+    if not set_arg:
+        return None
+    for d in (RESULTS / set_arg, RESULTS / "align-runs" / set_arg):
+        if (d / "composite.json").exists():
+            return d
+    return None
 
 
 def latest_export(run_dir: Path) -> Path:
@@ -46,7 +60,8 @@ def main() -> int:
 
     ap = argparse.ArgumentParser(description="Brush PLY → comp 场景高斯")
     ap.add_argument("--run", required=True, help="outputs/_runs/<brush run>")
-    ap.add_argument("--set", required=True, help="对位结果目录名，例如 align-360_room")
+    ap.add_argument("--set", default=None, help="对位结果目录名，例如 align-360_room 或 360_room-20261215-002808（results/<set> 或 results/align-runs/<set>）")
+    ap.add_argument("--dir", default=None, help="直接给对位结果目录（绝对路径或相对项目根），给了就忽略 --set")
     ap.add_argument("--ply", default=None, help="指定 PLY；默认取步数最大的 export")
     ap.add_argument("--max-points", type=int, default=1500000)
     args = ap.parse_args()
@@ -54,9 +69,9 @@ def main() -> int:
     run_dir = (ROOT / args.run).resolve() if not Path(args.run).is_absolute() else Path(args.run)
     if not run_dir.is_dir():
         return print_err("找不到 run 目录：%s" % run_dir)
-    align_dir = RESULTS / args.set
-    if not (align_dir / "composite.json").exists():
-        return print_err("不是对位结果目录：%s" % align_dir)
+    align_dir = resolve_align_dir(args.dir, args.set)
+    if align_dir is None or not (align_dir / "composite.json").exists():
+        return print_err("不是对位结果目录：%s" % (args.dir or args.set))
 
     ply = Path(args.ply) if args.ply else latest_export(run_dir)
     if not ply.exists():

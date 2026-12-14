@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""合成场景一键流水线：读场景 → 读人物 → 单帧硬对位 → 打包高斯 → DP2 深度挡板。
+"""合成场景一键流水线：读场景 → 读人物 → 单帧硬对位 → 打包高斯 → 接 Brush 外观 → DP2 深度挡板。
 
-五步都是现成脚本，这里只负责按顺序跑、透传参数，并把每一步的进度与参数值写进
+六步都是现成脚本，这里只负责按顺序跑、透传参数，并把每一步的进度与参数值写进
 <out>/progress.json（GUI「合成场景 · 运行」页轮询它）。子进程输出统一落在
 <out>/compose.log。
 
@@ -24,12 +24,13 @@ ROOT = Path(__file__).resolve().parents[1]
 PY = sys.executable
 DP2_PY = ROOT / ".venv-dp2" / "Scripts" / "python.exe"
 
-# key, 中文标签, 进度权重（五步合计 1.0）
+# key, 中文标签, 进度权重（六步合计 1.0）
 STEPS = [
-    ("scene-meta", "读场景元数据", 0.06),
-    ("person-meta", "读人物元数据", 0.08),
-    ("studio-align", "单帧硬对位", 0.42),
-    ("comp-pack", "打包场景点云", 0.14),
+    ("scene-meta", "读场景元数据", 0.05),
+    ("person-meta", "读人物元数据", 0.05),
+    ("studio-align", "单帧硬对位", 0.30),
+    ("comp-pack", "打包场景点云", 0.10),
+    ("brush-comp", "接 Brush 外观（3DGS）", 0.20),
     ("dp2-depth", "DP2 深度挡板", 0.30),
 ]
 
@@ -54,6 +55,42 @@ def fmt_int(n):
         return "{:,}".format(int(n))
     except Exception:
         return "—"
+
+
+def find_brush_run(ds: Path):
+    """给一个 data/ns 数据集找它最新一次「已完成、有导出」的 Brush run。
+
+    找不到就返回 None（合成仍可跑，comp 页会退回点云高斯兜底）。
+    """
+    runs = ROOT / "outputs" / "_runs"
+    if not runs.is_dir():
+        return None
+    try:
+        want = str(ds.resolve().relative_to(ROOT)).replace("\\", "/").lower()
+    except Exception:
+        want = str(ds).replace("\\", "/").lower()
+    best = None
+    for d in runs.iterdir():
+        if not d.is_dir():
+            continue
+        sp = d / "status.json"
+        if not sp.exists():
+            continue
+        try:
+            st = json.loads(sp.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if str(st.get("model") or "").lower() != "brush" and not d.name.endswith("_brush"):
+            continue
+        if str(st.get("data") or "").replace("\\", "/").lower() != want:
+            continue
+        if str(st.get("state") or "").lower() not in ("finished", "done", "complete", "completed"):
+            continue
+        if not list(d.glob("export_*.ply")):
+            continue
+        if best is None or d.name > best.name:
+            best = d
+    return best
 
 
 def values_from_comp(comp: dict) -> list:
@@ -99,6 +136,8 @@ def main():
     ap.add_argument("--width", type=int, default=896)
     ap.add_argument("--samples", type=int, default=260000)
     ap.add_argument("--no-depth", action="store_true", help="跳过 DP2 深度挡板（只用点云遮挡）")
+    ap.add_argument("--no-brush", action="store_true", help="不接 Brush 3DGS 外观（保留点云高斯兜底）")
+    ap.add_argument("--brush-run", default=None, help="指定 Brush run 目录；默认自动找该数据集最新已完成的那个")
     args = ap.parse_args()
 
     ds = Path(args.scene)
@@ -113,6 +152,14 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
 
     log = open(out / "compose.log", "ab", buffering=0)
+
+    brush_run = None
+    if args.brush_run:
+        brush_run = Path(args.brush_run)
+        if not brush_run.is_absolute():
+            brush_run = ROOT / brush_run
+    elif not args.no_brush:
+        brush_run = find_brush_run(ds)
 
     def say(s):
         log.write((s + "\n").encode("utf-8"))
@@ -131,6 +178,7 @@ def main():
         "width": args.width,
         "samples": args.samples,
         "depth": not args.no_depth,
+        "brush_run": str(brush_run.relative_to(ROOT)).replace("\\", "/") if (brush_run and str(brush_run.resolve()).startswith(str(ROOT))) else (str(brush_run) if brush_run else None),
     }
     prog = {
         "set": out.name,
@@ -166,6 +214,7 @@ def main():
                          "--out", str(out), "--width", str(args.width), "--fill", "%.3f" % args.fill,
                          "--samples", str(args.samples)],
         "comp-pack": [PY, "scripts/comp-pack.py", "--composite", str(comp_json), "--out", str(comp_dir)],
+        "brush-comp": [PY, "scripts/brush-to-comp.py", "--run", str(brush_run or ""), "--dir", str(out)],
         "dp2-depth": [str(DP2_PY), "scripts/dp2-depth.py", "--composite", str(comp_json), "--out", str(comp_dir)],
     }
     if args.frame is not None and args.frame >= 0:
@@ -182,6 +231,12 @@ def main():
 
     for i, (key, lab, _w) in enumerate(STEPS):
         st = steps[i]
+        if key == "brush-comp" and brush_run is None:
+            st["state"] = "skipped"
+            st["note"] = "没有已完成的 Brush 训练 · 保留点云高斯兜底"
+            say("\n== %s ==\n-- %s" % (lab, st["note"]))
+            flush()
+            continue
         if key == "dp2-depth" and (args.no_depth or not DP2_PY.exists()):
             st["state"] = "skipped"
             st["note"] = "跳过（--no-depth）" if args.no_depth else "没有 .venv-dp2，退回点云遮挡"
@@ -222,10 +277,17 @@ def main():
             elif key == "comp-pack":
                 mm = read_json(comp_dir / "meta.json")
                 st["note"] = "%s 点 · %.2f MB" % (fmt_int(mm.get("count")), float(mm.get("bytes") or 0) / 1048576.0)
-                prog["values"].append({"k": "场景高斯", "v": "%s 点 · %.2f MB" % (fmt_int(mm.get("count")), float(mm.get("bytes") or 0) / 1048576.0)})
+                prog["values"].append({"k": "点云兜底高斯", "v": "%s 点 · %.2f MB" % (fmt_int(mm.get("count")), float(mm.get("bytes") or 0) / 1048576.0)})
                 pm = mm.get("point_m")
                 if pm is not None:
-                    prog["values"].append({"k": "高斯半径", "v": "%.0f mm" % (float(pm) * 1000.0)})
+                    prog["values"].append({"k": "兜底半径", "v": "%.0f mm" % (float(pm) * 1000.0)})
+            elif key == "brush-comp":
+                bm = read_json(comp_dir / "brush" / "meta.json")
+                st["note"] = "%s 点 · %.1f MB · %s" % (fmt_int(bm.get("count")), float(bm.get("bytes") or 0) / 1048576.0, bm.get("title") or "")
+                prog["values"].append({"k": "场景 3DGS", "v": "%s 点 · %.1f MB" % (fmt_int(bm.get("count")), float(bm.get("bytes") or 0) / 1048576.0)})
+                if bm.get("point_m") is not None:
+                    prog["values"].append({"k": "3DGS 中位半径", "v": "%.1f mm" % (float(bm.get("point_m")) * 1000.0)})
+                prog["values"].append({"k": "Brush 导出", "v": str(bm.get("brush_ply") or "")})
             elif key == "dp2-depth":
                 dm = read_json(comp_dir / "depth.json")
                 st["note"] = "%s · abs_rel %.2f%%" % (dm.get("model") or "DP2", float(dm.get("abs_rel") or 0) * 100.0)

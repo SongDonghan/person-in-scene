@@ -379,3 +379,23 @@
 实测：`360_room` + `person1/walk_flame_fit_tex.glb`，机位参数全空，三次运行 30.7 s / 40.2 s / 30+ s 全部成功；set `360_room-20261215-002808`。资源版本 comp.js v=20、style.css v=144。文档记录见 `docs/GUI.md` §47。`scripts/compose-run.py` 是新增文件；`ns-gui.py` 新增 `/api/compose/options|status|run` 三个路由。
 
 **GUI 接入现状（2026-12-15 盘点）**：Brush 训练、brush-render-video、DP2、对齐、打包、3DGS 查看、合成向导都有 GUI 入口；**尚未接 GUI** 的是 `tsdf-build.py`（几何代理）、`brush-to-comp.py`（Brush→comp splat 打包）、`dp2-fuse.py`（稠密点云）、`geom-check.py`（R2 体检）以及 `flame-*.py`/`flame-iris.py`（FLAME 换头链）。
+
+### 11.10 合成向导的「漫游糊」修补 · 接 Brush 外观（2026-12-15 补）
+
+**现象**：向导生成的 set（如 `360_room-20261215-002808`）在「漫游」下明显比 `/lab/comp?set=align-360_room` 糊。
+
+**根因**：`comp_payload` 的场景三档优先级是 `comp/brush/splat.bin` → `comp/fused/splat.bin` → `comp/splat.bin`；向导新 set 的 `comp/` 里只有 `comp-pack.py` 打的 `comp/splat.bin`（`source=scene-points`、102,356 个各向同性点球、`point_m=0.018`、`quat=w:1`、`opacity=235`）——它自己的 docstring 就写着「只用它验遮挡，不追求高斯质感」。别的 set 好看是因为之前手工跑过 `brush-to-comp.py` 写了 `comp/brush/`（`source=brush`、778,960 个各向异性高斯、`radius_p50=0.0233`）。次因：画布 578×385、`comp-view.js` 的 EWA 有 +0.3 px² 低通；「几何」勾着时 TSDF 写深度会裁掉靠后的 3DGS。
+
+**修法（补进管线，不是改画面）**：
+
+- `scripts/compose-run.py` 五步 → **六步**，在「打包场景点云」之后插入 **`brush-comp` 接 Brush 外观（3DGS）**（权重 .20；`studio-align` .30、`dp2-depth` .30、`comp-pack` .10、两个 meta .05）：新增 `find_brush_run(ds)` 扫 `outputs/_runs/*/status.json` 找该数据集最新一次 `state=finished` 且有 `export_*.ply` 的 Brush run（实测找到 `20261214-134744_brush`），调 `brush-to-comp.py --run <run> --dir <新 set>`；无可用的 run 则把这一步标 `skipped` 并保留点云兜底。新参数 `--no-brush` / `--brush-run`。
+- `scripts/brush-to-comp.py`：新增 `resolve_align_dir(dir, set)`，支持 `--dir` 与 `results/align-runs/<set>`（之前只认 `--set` 且只在 `results/<set>` 找，向导的 set 在 `align-runs/` 下，这是它接不进来的第二处）；`--set` 改为可选。
+- `scripts/gui/comp.html`：「新建」页说明改六步并写明「有已训完 Brush run 会自动接上，没有就退回点云高斯兜底」。
+- 运行页参数卡片新增：**场景 3DGS 778,960 点 · 23.8 MB**、**3DGS 中位半径 11.0 mm**、**Brush 导出 export_30000.ply**；原 `scene-points` 两项改名「点云兜底高斯」「兜底半径」避免混淆。
+
+**验证（2026-12-15）**：
+
+- 回填旧 set `360_room-20261215-002808`：`brush-to-comp.py --run outputs/_runs/20261214-134744_brush --set 360_room-20261215-002808` → `comp/brush/` 写入 778,960 点 / 24.9 MB；`/api/comp/scene` 返 `训练高斯 778960 点`, url `/comp/brush.bin?set=...`；页面 reload 后 `diag.count 778960`、`gsOn true`、`err 0`，漫游档窗帘/书架/钢琴边清晰（截图 `.tmp/brushfill-roam.png`）。
+- 端到端新跑一次（PowerShell POST `/api/compose/run`，`360_room` + `person1/walk_flame_fit_tex.glb`，默认机位参数）：set **`360_room-20261215-020201`**，**41.7 s**，六步进度 2.5→7.5→25→45→60→85→100%，`brush-comp done 778960 点 · 23.8 MB · export_30000`，`comp/brush/meta.json` 的 `source=brush, brush_run=outputs/_runs/20261214-134744_brush, brush_ply=export_30000.ply`；dp2-depth `DepthPro2-B · abs_rel 5.55%`。
+
+**GUI 接入现状更新**：`brush-to-comp.py` 已随合成向导自动调用（算接进 GUI）；仍未接 GUI：`tsdf-build.py`、`dp2-fuse.py`、`geom-check.py`、`flame-*.py`。
