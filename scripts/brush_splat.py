@@ -217,13 +217,20 @@ def crop_tail(splats: dict, data_dir: str | Path | None = None, cam: dict | None
     return splats
 
 
-def pack_splats(splats: dict, out_dir: str | Path, max_points: int = 400000,
+def pack_splats(splats: dict, out_dir: str | Path, max_points: int = 0,
                 seed: int = 0, data_dir: str | Path | None = None,
                 source: str = "", frame: dict | None = None) -> dict:
-    """把已经裁好尾巴的 splats 写成 32 字节/点的 splat.bin + meta.json。"""
+    """把已经裁好尾巴的 splats 写成 32 字节/点的 splat.bin + meta.json。
+
+    max_points=0 表示不抽稀、全量导出（默认）。2026-12-16：此前默认 400000 是
+    为弱显卡留的预览上限，但它在漫游页只显示「400000 高斯」，把用户误导成
+    「模型只有 40 万高斯」——而 360_room 的 export_30000.ply 实际有 778,960 个。
+    改成全量后 meta 里的 count 才是模型真实数量；max_points 也写进 meta，
+    老的无此字段的 40 万缓存会被 splat_steps 判为过期并自动重转。
+    """
     n = splats["count"]
     idx = np.arange(n)
-    if n > max_points:
+    if max_points and n > max_points:
         rng = np.random.default_rng(seed)
         idx = np.sort(rng.choice(n, max_points, replace=False))
         n = max_points
@@ -264,6 +271,7 @@ def pack_splats(splats: dict, out_dir: str | Path, max_points: int = 400000,
         "radius_p95": round(float(np.percentile(splats["radius"][idx], 95)), 5),
         "stride": STRIDE,
         "bytes": int(buf.nbytes),
+        "max_points": int(max_points or 0),
     }
     # 真实内参：/splat 页按 fov=45° 画的话视场比训练相机宽一截，叠不上原照片。
     # 带上 fl_y/h，前端就能把投影还原成拍摄当时的那台相机。
@@ -292,7 +300,7 @@ def pack_splats(splats: dict, out_dir: str | Path, max_points: int = 400000,
     return meta
 
 
-def export_bin(ply_path: str | Path, out_dir: str | Path, max_points: int = 400000,
+def export_bin(ply_path: str | Path, out_dir: str | Path, max_points: int = 0,
                seed: int = 0, data_dir: str | Path | None = None) -> dict:
     splats = crop_tail(filtered(read_ply(ply_path)), data_dir)
     return pack_splats(splats, out_dir, max_points, seed, data_dir, Path(ply_path).name)
@@ -302,7 +310,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Brush PLY → 紧凑高斯二进制（供 WebGL 查看器）")
     ap.add_argument("ply")
     ap.add_argument("--out", required=True)
-    ap.add_argument("--max-points", type=int, default=400000)
+    ap.add_argument("--max-points", type=int, default=0,
+                    help="最多导出多少个高斯；0=全部（默认），否则随机抽稀到该数")
     ap.add_argument("--data", default="", help="数据集目录：用来给前端算「上」方向")
     args = ap.parse_args()
     meta = export_bin(args.ply, args.out, args.max_points, data_dir=args.data)

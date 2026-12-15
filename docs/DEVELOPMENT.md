@@ -3769,3 +3769,9 @@ orbit.zoom = Math.max(0.8, norm(vecSub(fly.pos, c)) / Math.max(r, 1e-6));
 - 漫游页不再放数据块：`#pane-roam` 只剩 `#roam` 舞台（`roamSplatCanvas` + 版本滑条），`#live` 实时评测整块移到 `#eval` 之后。`Panes.onShow("roam")` → `renderRoam()`，`pollSplat/pollFF` 末尾也调它，不再切 `LIVE.view`。
 - 评测页有两张卡后，「单卡吃满剩余高度」的 flex column 会把两张各压一半：改为 block 自然流 + `.evalchart{height:360px}`；滚动容器是 `main#top.main` 而不是 window。
 - numflow：外部 `textContent=` 重设后 DOM 结构已被打散，`sameShape` 必须再加 `node.children.length === chars.length`；否则「第 30000 步 · 400000 高斯」会被 first-fixed 写回成只剩「第」。
+
+**八、高斯数量：预览抽稀上限 vs 模型真实数量（2026-12-16）**
+
+- 漫游页的「400000 高斯」不是模型数量：`brush_splat.py --max-points` 默认 400000，`splat_step_convert` 没传 → export 的 778,960 个高斯被随机抽到 40 万。**沉默的默认值会把「缓存上限」伪装成「模型规模」**；凡是页面要显示数量，缓存里就得带上产生它的口径（这里存 `max_points:0` 表示全量），缓存判定也要比较它。
+- 改为全量（0=不抽稀），旧缓存因缺 `max_points==0` 自动过期重转。`新建` 页 brush 专属的「高斯上限」输入 → `/api/start` 的 `max_splats` → `--max-splats`（10000–4000000，默认 1500000）；非 brush 不发。8 GB 显存安全线仍是 1500000。
+- 改 Python 路由/启动器必须重启服务；静态资源靠 `?v=` 刷新。

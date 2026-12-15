@@ -504,7 +504,8 @@ def splat_step_convert(run_dir: Path, step: int, data: str = "") -> bool:
     if not ply.exists():
         return False
     d.mkdir(parents=True, exist_ok=True)
-    cmd = [str(PY), str(ROOT / "scripts" / "brush_splat.py"), str(ply), "--out", str(d)]
+    cmd = [str(PY), str(ROOT / "scripts" / "brush_splat.py"), str(ply), "--out", str(d),
+           "--max-points", "0"]  # 0 = 全量，不再抽稀到 40 万（2026-12-16）
     if data:
         cmd += ["--data", data]
     try:
@@ -561,7 +562,9 @@ def splat_steps(run_dir: Path) -> list:
             except Exception:
                 stale.append(step)
                 continue
-            if meta.get("bytes") != binp.stat().st_size or meta.get("fmt") != 3:
+            # 40 万上限时代转的 fmt3 缓存没有 max_points 字段 → 判过期，重转为全量
+            if (meta.get("bytes") != binp.stat().st_size or meta.get("fmt") != 3
+                    or (step in plies and meta.get("max_points") != 0)):
                 stale.append(step)
                 continue
             items.append({"step": step, "file": "splat/%s/splat.bin" % d.name,
@@ -598,14 +601,16 @@ def brush_splat(run_dir: Path) -> dict | None:
     if binp.exists() and metap.exists() and metap.stat().st_mtime >= ply.stat().st_mtime:
         try:
             meta = json.loads(metap.read_text(encoding="utf-8"))
-            if meta.get("bytes") == binp.stat().st_size and meta.get("fmt") == 3:
+            if (meta.get("bytes") == binp.stat().st_size and meta.get("fmt") == 3
+                    and meta.get("max_points") == 0):
                 meta["title"] = ply.stem
                 return meta
         except Exception:
             pass
     out.mkdir(parents=True, exist_ok=True)
     st = read_status(run_dir) or {}
-    cmd = [str(PY), str(ROOT / "scripts" / "brush_splat.py"), str(ply), "--out", str(out)]
+    cmd = [str(PY), str(ROOT / "scripts" / "brush_splat.py"), str(ply), "--out", str(out),
+           "--max-points", "0"]
     if st.get("data"):
         cmd += ["--data", str(st["data"])]
     proc = subprocess.run(cmd, capture_output=True, text=True, env=tool_env(), timeout=600)
@@ -2943,6 +2948,12 @@ class Handler(BaseHTTPRequestHandler):
                            "--data", data, "--iters", str(iters),
                            "--experiment-name", exp,
                            "--max-resolution", str(int(640 * res))]
+                    # 高斯上限：只有 Brush 有 --max-splats；不填（0）= 用启动器默认 1500000。
+                    ms = int(body.get("max_splats") or 0)
+                    if ms:
+                        if ms < 10000 or ms > 4000000:
+                            return {"error": "高斯上限要在 10000–4000000 之间（8 GB 显存建议 ≤ 1500000）"}
+                        cmd += ["--max-splats", str(ms)]
                 else:
                     cmd = [PY, ROOT / "scripts" / "mininerf-run.py",
                            "--data", data, "--iters", str(iters),

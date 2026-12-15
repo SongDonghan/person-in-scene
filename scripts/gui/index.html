@@ -255,6 +255,13 @@
               <select id="fPrev"><option value="500" selected>500</option><option value="1000">1000</option><option value="2000">2000</option></select>
             </div>
           </div>
+          <div class="pair">
+            <div class="field" id="fMaxWrap" style="grid-column:1/-1" hidden>
+              <label for="fMax">高斯上限（brush）</label>
+              <input id="fMax" type="number" value="1500000" min="10000" max="4000000" step="100000" />
+              <p class="fnote">--max-splats：训练的高斯数量上限，最终数量由致密化决定；8 GB 显存建议 ≤ 1500000</p>
+            </div>
+          </div>
 
           <p class="grouplabel">选项</p>
           <label class="check"><input id="fAll" type="checkbox" checked /><span>全部图像参与训练</span></label>
@@ -292,7 +299,7 @@
 <script src="/source.js?v=14"></script>
 <script src="/dock.js?v=2"></script>
 <script src="/glass.js?v=4"></script>
-<script src="/app.js?v=77"></script>
+<script src="/app.js?v=78"></script>
 <script src="/theme.js?v=3"></script>
 <script src="/silk.js?v=4"></script>
 <script src="/numflow.js?v=4"></script>

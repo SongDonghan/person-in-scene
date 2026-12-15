@@ -1413,6 +1413,8 @@
     var model = $("fModel").value;
     var sel = $("fData");
     var note = $("fNote");
+    // 高斯上限只有 Brush 的 --max-splats 能调；别的模型没有这个开关，直接藏起来免得误填。
+    if ($("fMaxWrap")) $("fMaxWrap").hidden = model !== "brush";
     var usable = [];
     Array.prototype.forEach.call(sel.options, function (o) {
       var cap = CAPS[o.value];
@@ -1576,7 +1578,8 @@
       exp: $("fExp").value,
       all_frames: $("fAll").checked,
       live: $("fLive").checked,
-      preview_every: Number($("fPrev").value) || 500
+      preview_every: Number($("fPrev").value) || 500,
+      max_splats: $("fModel").value === "brush" ? (Number($("fMax").value) || 0) : 0
     };
     post("/api/start", body).then(function (r) {
       if (r.error) return toast(r.error);

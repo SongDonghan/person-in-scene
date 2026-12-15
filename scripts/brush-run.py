@@ -97,7 +97,9 @@ def make_splat(run_dir: Path, ply: Path, step: int, log) -> bool:
     if metap.exists():
         try:
             old = json.loads(metap.read_text(encoding="utf-8"))
-            if old.get("fmt") == 3:  # 旧格式（24 字节/点、或包围球取点云）要重转，前端只认 fmt 3
+            # 旧格式（24 字节/点、或包围球取点云）要重转，前端只认 fmt 3；
+            # 2026-12-16 前转的 fmt 3 被 40 万上限抽稀过（无 max_points 字段），也要重转成全量。
+            if old.get("fmt") == 3 and old.get("max_points") == 0:
                 return True
         except Exception:
             pass
@@ -107,7 +109,8 @@ def make_splat(run_dir: Path, ply: Path, step: int, log) -> bool:
         data = str(json.loads((run_dir / "status.json").read_text(encoding="utf-8")).get("data") or "")
     except Exception:
         data = ""
-    cmd = [sys.executable, str(ROOT / "scripts" / "brush_splat.py"), str(ply), "--out", str(out)]
+    cmd = [sys.executable, str(ROOT / "scripts" / "brush_splat.py"), str(ply), "--out", str(out),
+           "--max-points", "0"]
     if data:
         cmd += ["--data", data]
     t0 = time.time()
