@@ -16,11 +16,45 @@ import re
 import subprocess
 import sys
 import time
+import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from runner_compat import (ROOT, draw_bar, human, new_run_dir, push_preview,
                           snapshot, write_status)
+import brush_live
+
+
+def _live_hist(run_dir: Path) -> list:
+    """读 preview/live.jsonl 里的 PSNR，给 status.json 的 psnr_history 用。"""
+    p = run_dir / "preview" / "live.jsonl"
+    out = []
+    if p.exists():
+        try:
+            for line in p.read_text(encoding="utf-8", errors="replace").splitlines()[-200:]:
+                try:
+                    r = json.loads(line)
+                    if isinstance(r.get("psnr"), (int, float)):
+                        out.append({"step": r.get("step"), "psnr": r.get("psnr")})
+                except Exception:
+                    pass
+        except OSError:
+            pass
+    return out
+
+
+def _live_loop(run_dir: Path, data_root: Path, log, stop_evt) -> None:
+    """后台线程：每出现新的 eval_<step> 就补一条 live.jsonl（不挡进度轮询）。"""
+    while not stop_evt.is_set():
+        try:
+            brush_live.update(run_dir, data_root, log)
+        except Exception as exc:
+            try:
+                log.write("[brush] 实时评测失败：%s\n" % exc)
+                log.flush()
+            except Exception:
+                pass
+        stop_evt.wait(2.0)
 
 
 def parse_step(name: str, prefix: str):
@@ -181,6 +215,10 @@ def main() -> int:
     seen_splats = set()
     stopped = False
     last_note = 0.0
+    live_stop = threading.Event()
+    live_thread = threading.Thread(target=_live_loop, args=(run_dir, data_root, log, live_stop),
+                                   name="brush-live-eval", daemon=True)
+    live_thread.start()
     while proc.poll() is None:
         if stop_flag.exists():
             stopped = True
@@ -219,8 +257,10 @@ def main() -> int:
             if shots:
                 push_preview(run_dir, ev, shots[0])
 
+        hist = _live_hist(run_dir)
         snap = snapshot("running", step=step, total=args.iters,
-                        elapsed=time.time() - started, psnr=None, history=[],
+                        elapsed=time.time() - started,
+                        psnr=(hist[-1]["psnr"] if hist else None), history=hist,
                         last_line="Brush 第 %d 步" % step, **base)
         write_status(status_path, snap)
         now = time.time()
@@ -230,6 +270,12 @@ def main() -> int:
             last_note = now
         time.sleep(1.0)
 
+    live_stop.set()
+    live_thread.join(timeout=30)
+    try:
+        brush_live.update(run_dir, data_root, log)
+    except Exception:
+        pass
     code = proc.wait()
     elapsed = time.time() - started
     if stopped:
@@ -246,9 +292,10 @@ def main() -> int:
             ply_map[s] = p
     if ply_map:
         make_splat(run_dir, ply_map[max(ply_map)], max(ply_map), log)
+    hist = _live_hist(run_dir)
     log.close()
     final = snapshot(state, step=(args.iters if code == 0 else step), total=args.iters,
-                     elapsed=elapsed, psnr=None, history=[],
+                     elapsed=elapsed, psnr=(hist[-1]["psnr"] if hist else None), history=hist,
                      last_line="Brush 结束（%s）" % state, exit_code=code, **base)
     if code == 0:
         final["percent"] = 100.0

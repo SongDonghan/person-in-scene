@@ -1358,3 +1358,14 @@ cd nerf-scene-demo
 - `scripts/brush-to-comp.py`：新增 `--dir` 与 `resolve_align_dir(dir, set)`，现在能写 `results/align-runs/<set>/comp/brush/`（原 `--set` 只找 `results/<set>`）；`--set` 变可选。
 - `scripts/gui/comp.html`：新建页说明改六步；`docs/ROADMAP-LOCAL.md` §11.10 同步。
 - 验收：旧 set `360_room-20261215-002808` 回填 `comp/brush/` 后 reload → `diag.count = 778960`、`gsOn = true`、`err = 0`，漫游档清晰（`.tmp/brushfill-roam.png`）。端到端新跑 `360_room-20261215-020201`：41.7 s、六步 2.5→100%、`brush-comp done 778960 点 · 23.8 MB · export_30000`、`dp2-depth DepthPro2-B · abs_rel 5.55%`。
+
+## 48. Brush 实时评测：eval_<step> → live.jsonl（2026-12-15 夜）
+
+- 问题：「实时」区块（`#live`）对 Brush 只有一行灰字「brush 没有实时评测」，顶部「当前运行」卡是 `PSNR —` + 「第一个检查点之后出现 PSNR 曲线」。原因是 Brush 非 tty 不打印 PSNR，`brush-run.py` 一直写 `psnr: null / psnr_history: []`；但开训带了 `--eval-save-to-disk`，每个 `--eval-every` 步在 `<run>/eval_<step>/` 落的整批留出视角 PNG 一直没人拿来算。
+- 新增 `scripts/brush_live.py`：把 `eval_<step>/*.png` 与 `data/ns/<ds>/images/<同名>` 的 GT 逐张比 PSNR（与 `brush-eval.py` 同口径：预测图 bilinear 缩放到 GT 尺寸），均值写一行 `{step, ts, views, psnr, psnr_std, bl_psnr:null, abs_rel:null, view:"live/step_%06d_view.png", source:"brush-eval"}` 到 `<run>/preview/live.jsonl`，并把该步第一张留出图拷到 `preview/live/step_%06d_view.png`。
+- `scripts/brush-run.py`：后台线程 `_live_loop`（2 s 一跳，不挡进度轮询）调 `brush_live.update()`；主循环用 `_live_hist()` 把 `preview/live.jsonl` 读成 `status.json` 的 `psnr_history`，`psnr` 取最后一条；收尾 join 线程并补算一次。
+- 落盘时机：`update(settle=1.2)` 只在 eval 目录最后一张 PNG 写完 >1.2 s 后才算（Brush 是一张一张写的：首测 400 步只数到 60/96 张、600 步 29 张、800 步 22 张，各步口径不一）；已有记录 `views` 少于实际张数会重算并重写整份 jsonl。
+- `scripts/gui/app.js`（v76）：有 live 记录就按普通检查点走（PSNR 曲线 + 留出图 + 列表）；`bl_psnr` 为 null 时不显示「低频 PSNR」小格，列表里的「低频 —」与「点云未与真值比对」（`source==="brush-eval"`）也隐藏；空态文案统一「等第一个检查点」。
+- 回填：`brush_live.py --run outputs/_runs/20261215-231554_brush` → 6 步（500…3000）PSNR 16.29 / 18.13 / 18.86 / 19.47 / 19.73 / 20.06 dB（每步 96 张留出视角），并把 psnr 与 psnr_history 补进该 run 的 `status.json`。页面反映：实时区块曲线 500→3000、顶部卡片 PSNR 20.06。
+- 验收：短训自测 run（tanks_train 800 步、eval-every 200、`.tmp/brush-live-test2.log`）训练中写 4 条 `views=96` 的记录，PSNR 13.324 / 15.128 / 16.426 / 17.134 dB，`status.json` psnr=17.134 / psnr_history 4 条；自测 run 已挪到 `.tmp/selftest-runs/`，最新 run 仍是 `20261215-231554_brush`。截图 `.tmp/brush-live-final.png`。
+- 未做：BL-PSNR（要逐帧 FFT，暂 null）、SSIM/LPIPS 未进在线曲线；2026-12-14 两轮 360_room 历史 run 还没回填。

@@ -492,7 +492,7 @@
     if (!pts.length) {
       var m = (state.run && state.run.model) || "";
       var say = SPL.steps.length ? "训练中每导出一次，就刷新一版高斯云"
-        : ((m === "brush" || m === "mininerf") ? (m + " 没有实时评测") : "等第一个检查点");
+        : (m === "mininerf" ? "mininerf 没有实时评测" : "等第一个检查点");
       ctx.fillStyle = cssVar("--ink-2") || "#6b655a";
       ctx.font = '14px "Segoe UI Variable Text", "Segoe UI", system-ui, "Microsoft YaHei", sans-serif';
       ctx.textAlign = "center";
@@ -1178,7 +1178,7 @@
       if (SVIEW) SVIEW.show(false);
       nav.hidden = true;
       var m = (state.run && state.run.model) || "";
-      meta.textContent = (m === "brush" || m === "mininerf") ? m + " 没有实时评测" : "";
+      meta.textContent = (m === "mininerf") ? "mininerf 没有实时评测" : "";
       drawLiveChart();
       return;
     }
@@ -1245,7 +1245,9 @@
     }
     meta.textContent = "共 " + pts.length + " 个检查点";
     figs.appendChild(evalFig("PSNR", num(p.psnr, 2) + " dB"));
-    figs.appendChild(evalFig("低频 PSNR", num(p.bl_psnr, 2) + " dB"));
+    if (p.bl_psnr !== null && p.bl_psnr !== undefined) {
+      figs.appendChild(evalFig("低频 PSNR", num(p.bl_psnr, 2) + " dB"));
+    }
     if (p.abs_rel !== null && p.abs_rel !== undefined) {
       figs.appendChild(evalFig("深度 abs_rel", num(p.abs_rel, 3)));
     }
@@ -1258,8 +1260,10 @@
       nm.textContent = "第 " + q.step + " 步";
       var mt = document.createElement("span");
       mt.className = "meta";
-      mt.textContent = "低频 " + num(q.bl_psnr, 2) +
-        ((q.abs_rel === null || q.abs_rel === undefined) ? "" : "，深度 " + num(q.abs_rel, 3));
+      var metaBits = [];
+      if (q.bl_psnr !== null && q.bl_psnr !== undefined) metaBits.push("低频 " + num(q.bl_psnr, 2));
+      if (q.abs_rel !== null && q.abs_rel !== undefined) metaBits.push("深度 " + num(q.abs_rel, 3));
+      mt.textContent = metaBits.join("，");
       who.appendChild(nm); who.appendChild(mt);
       var b = document.createElement("b");
       b.textContent = num(q.psnr, 2) + " dB";
@@ -1268,6 +1272,7 @@
       sub.textContent = (q.pc_acc === null || q.pc_acc === undefined)
         ? "点云未与真值比对"
         : "点云 " + num(q.pc_acc, 2) + " m";
+      if (q.source === "brush-eval") sub.hidden = true;
       li.appendChild(who); li.appendChild(b); li.appendChild(sub);
       list.appendChild(li);
     });
