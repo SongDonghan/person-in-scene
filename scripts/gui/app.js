@@ -491,8 +491,7 @@
     var rh = (h - top - bottom) / defs.length;
     if (!pts.length) {
       var m = (state.run && state.run.model) || "";
-      var say = SPL.steps.length ? "训练中每导出一次，就刷新一版高斯云"
-        : (m === "mininerf" ? "mininerf 没有实时评测" : "等第一个检查点");
+      var say = (m === "mininerf") ? "mininerf 没有实时评测" : "等第一个检查点";
       ctx.fillStyle = cssVar("--ink-2") || "#6b655a";
       ctx.font = '14px "Segoe UI Variable Text", "Segoe UI", system-ui, "Microsoft YaHei", sans-serif';
       ctx.textAlign = "center";
@@ -1076,7 +1075,7 @@
   /* Brush 没有 live.jsonl，训练期间能拿到的只有 export_*.ply 转出来的高斯云；
      所以「实时」区块对 brush 走另一条数据源 /api/splat_steps。 */
   var SPL = { steps: [], idx: null, follow: true, _sig: null, _loaded: null, run: "", autoRun: "", ff: "" };
-  var SVIEW = window.createSplatViewer ? window.createSplatViewer("liveSplatCanvas") : null;
+  var SVIEW = window.createSplatViewer ? window.createSplatViewer("roamSplatCanvas") : null;
 
   /* 漫游页签默认是 display:none，画布在里面初始化时只有 0×0：不切回来就别跑 rAF，
      切回来这一下要按新尺寸重算并重新起帧循环（否则回来是一片黑，得手动改窗口大小才醒）。 */
@@ -1085,12 +1084,11 @@
   }
   if (window.Panes) {
     window.Panes.onShow("roam", function () {
-      if (SVIEW) SVIEW.show(true);
-      renderLive();
+      renderRoam();
     });
   }
-  /* 高斯漫游控件：只有 brush 的「实时」区块（splatmode）才出现 */
-  var SPLAT_CTL = $("liveSplatCtl");
+  /* 高斯漫游控件（漫游页签里的 3DGS 舞台） */
+  var SPLAT_CTL = $("roamSplatCtl");
   function syncSplatCtl() {
     if (!SVIEW || !SPLAT_CTL) return;
     var m = SVIEW.mode();
@@ -1146,15 +1144,8 @@
     drawLive(ctx, w, h, P === undefined ? 1 : P);
   }
 
-  /* 有高斯导出就默认摆在「漫游」页签：Brush 没有实时评测，splatfacto 有图有点云，
-     但真正能走进去的只有高斯；用户点「点云 / 跨视角 / 几何」再切回去。 */
-  function liveSplatMode() {
-    return SPL.steps.length > 0 && (LIVE.view === "splat" || !livePoints().length);
-  }
-
   function renderLive() {
     var pts = livePoints();
-    var steps = SPL.steps;
     var body = $("liveBody");
     var meta = $("liveMeta");
     var shot = $("liveShot");
@@ -1165,17 +1156,11 @@
     figs.innerHTML = "";
     list.innerHTML = "";
     if ($("liveNote")) $("liveNote").hidden = true;
-    if (liveSplatMode()) { renderLiveSplat(); return; }
+    if (LIVE.view === "splat") LIVE.view = "view";
     if (!pts.length) {
       body.classList.add("bare");
-      body.classList.remove("splatmode");
       shot.hidden = true;
       $("liveCtl").hidden = true;
-      $("liveSplatCtl").hidden = true;
-      $("splatHint").hidden = true;
-      $("liveSplatCanvas").hidden = true;
-      $("liveSplatEmpty").hidden = true;
-      if (SVIEW) SVIEW.show(false);
       nav.hidden = true;
       var m = (state.run && state.run.model) || "";
       meta.textContent = (m === "mininerf") ? "mininerf 没有实时评测" : "";
@@ -1183,14 +1168,8 @@
       return;
     }
     body.classList.remove("bare");
-    body.classList.remove("splatmode");
     shot.hidden = false;
     $("liveCtl").hidden = false;
-    $("liveSplatCanvas").hidden = true;
-    $("liveSplatEmpty").hidden = true;
-    $("liveSplatCtl").hidden = true;
-    $("splatHint").hidden = true;
-    if (SVIEW) SVIEW.show(false);
     $("liveImg").hidden = false;
     $("liveImg").classList.remove("off");
     nav.hidden = false;
@@ -1283,44 +1262,43 @@
     drawLiveChart();
   }
 
-  /* Brush：把「实时」区块换成按导出步数切换的高斯云（数据源 /api/splat_steps）。 */
-  function renderLiveSplat() {
+  /* 漫游页签：只放可漫游的 3DGS（按导出步数切版本，数据源 /api/splat_steps 或 /api/ff_steps）。
+     指标、PSNR 曲线、留出图那些都在「评测」页签里，不混在这。 */
+  function renderRoam() {
     var steps = SPL.steps;
-    var body = $("liveBody");
-    var meta = $("liveMeta");
-    var shot = $("liveShot");
-    var img = $("liveImg");
-    var nav = $("liveNav");
-    var figs = $("liveFigs");
-    var list = $("liveList");
-    var canvas = $("liveSplatCanvas");
-    var empty = $("liveSplatEmpty");
-    body.classList.remove("bare");
-    body.classList.add("splatmode");
-    shot.hidden = false;
+    var canvas = $("roamSplatCanvas");
+    var empty = $("roamEmpty");
+    var nav = $("roamNav");
+    var meta = $("roamMeta");
+    if (!canvas) return;
+    if (!steps.length) {
+      canvas.hidden = true;
+      $("roamSplatCtl").hidden = true;
+      $("splatHint").hidden = true;
+      nav.hidden = true;
+      empty.hidden = false;
+      var run = state.run || {};
+      var total = Number(run.total) || 0;
+      var step = Number(run.step) || 0;
+      var every = 0;
+      var cm = run.cmd || [];
+      for (var k = 0; k < cm.length - 1; k++) { if (cm[k] === "--export-every") every = Number(cm[k + 1]) || 0; }
+      empty.textContent = run.model === "brush"
+        ? ("还没有导出可漫游的高斯 —— " + (every ? "每 " + every + " 步导出一次，现在 " : "当前 ") + step + (total ? " / " + total : "") + " 步")
+        : "这个 run 还没有可漫游的 3DGS";
+      meta.textContent = "等第一次导出";
+      return;
+    }
     nav.hidden = false;
-    // 有实时评测的 run（splatfacto）也要能看到「漫游」页签，靠 liveCtl 切回图片/点云
-    var hasPts = livePoints().length > 0;
-    $("liveCtl").hidden = !hasPts;
-    Array.prototype.forEach.call($("liveCtl").children, function (b) {
-      var on = b.dataset.lv === LIVE.view;
-      b.classList.toggle("is-on", on);
-      b.setAttribute("aria-pressed", on ? "true" : "false");
-    });
-    $("livePcCtl").hidden = true;
-    img.classList.remove("on");
-    img.hidden = true;
-    $("livePcCanvas").hidden = true;
-    $("liveCloudEmpty").hidden = true;
-    if (window.LPC) LPC.show(false);
-    $("liveSplatCtl").hidden = !SVIEW;
+    $("roamSplatCtl").hidden = !SVIEW;
     $("splatHint").hidden = !SVIEW;
     if (SVIEW) syncSplatCtl();
     if (SPL.idx === null || SPL.idx > steps.length - 1) SPL.idx = steps.length - 1;
     var i = Math.max(0, SPL.idx);
     var p = steps[i];
-    $("liveRange").max = String(steps.length - 1);
-    $("liveRange").value = String(i);
+    $("roamRange").max = String(steps.length - 1);
+    $("roamRange").value = String(i);
+    $("roamStepText").textContent = "第 " + p.step + " 步 · " + num(p.count, 0) + " 高斯";
     meta.textContent = "共 " + steps.length + " 次导出";
     if (SVIEW) {
       canvas.hidden = false;
@@ -1340,55 +1318,31 @@
       empty.hidden = false;
       empty.textContent = "这个浏览器拿不到 WebGL 上下文";
     }
-    figs.innerHTML = "";
-    figs.appendChild(evalFig("导出步数", String(p.step)));
-    figs.appendChild(evalFig("高斯", num(p.count, 0)));
-    figs.appendChild(evalFig("场景半径", num(p.radius, 2) + " m"));
-    steps.slice(-4).reverse().forEach(function (q) {
-      var li = document.createElement("li");
-      var who = document.createElement("div");
-      who.className = "who";
-      var nm = document.createElement("span");
-      nm.className = "name";
-      nm.textContent = "第 " + q.step + " 步导出";
-      var mt = document.createElement("span");
-      mt.className = "meta";
-      mt.textContent = q.title || "";
-      who.appendChild(nm); who.appendChild(mt);
-      var b = document.createElement("b");
-      b.textContent = num(q.count, 0) + " 高斯";
-      li.appendChild(who); li.appendChild(b);
-      list.appendChild(li);
-    });
-    drawLiveChart();
   }
+  $("roamPrev").onclick = function () {
+    SPL.follow = false;
+    SPL.idx = Math.max(0, (SPL.idx === null ? SPL.steps.length - 1 : SPL.idx) - 1);
+    renderRoam();
+  };
+  $("roamNext").onclick = function () {
+    SPL.follow = false;
+    SPL.idx = Math.min(SPL.steps.length - 1, (SPL.idx === null ? SPL.steps.length - 1 : SPL.idx) + 1);
+    renderRoam();
+  };
+  $("roamRange").oninput = function () {
+    SPL.follow = false;
+    SPL.idx = Number(this.value) || 0;
+    renderRoam();
+  };
   $("livePrev").onclick = function () {
-    if (liveSplatMode()) {
-      SPL.follow = false;
-      SPL.idx = Math.max(0, (SPL.idx === null ? SPL.steps.length - 1 : SPL.idx) - 1);
-      renderLive();
-      return;
-    }
     LIVE.idx = Math.max(0, liveStep() - 1);
     renderLive();
   };
   $("liveNext").onclick = function () {
-    if (liveSplatMode()) {
-      SPL.follow = false;
-      SPL.idx = Math.min(SPL.steps.length - 1, (SPL.idx === null ? SPL.steps.length - 1 : SPL.idx) + 1);
-      renderLive();
-      return;
-    }
     LIVE.idx = Math.min(livePoints().length - 1, liveStep() + 1);
     renderLive();
   };
   $("liveRange").oninput = function () {
-    if (liveSplatMode()) {
-      SPL.follow = false;
-      SPL.idx = Number(this.value) || 0;
-      renderLive();
-      return;
-    }
     LIVE.idx = Number(this.value) || 0;
     renderLive();
   };
@@ -1569,14 +1523,9 @@
       SPL._sig = sig;
       SPL.run = name;
       SPL.steps = steps;
-      // 每次换 run 只自动切一次「漫游」，之后尊重用户点的页签
-      if (steps.length && SPL.autoRun !== name) {
-        SPL.autoRun = name;
-        LIVE.view = "splat";
-      }
       if (SPL.follow) SPL.idx = null;
       else if (SPL.idx !== null) SPL.idx = Math.min(SPL.idx, Math.max(0, steps.length - 1));
-      renderLive();
+      renderRoam();
     }).catch(function () {});
   }
 
@@ -1588,12 +1537,8 @@
       var steps = d.steps || [];
       SPL.run = set;
       SPL.steps = steps;
-      if (steps.length && SPL.autoRun !== set) {
-        SPL.autoRun = set;
-        LIVE.view = "splat";
-      }
       if (SPL.follow) SPL.idx = null;
-      renderLive();
+      renderRoam();
     }).catch(function () {});
   }
 
@@ -1608,7 +1553,6 @@
     SPL.idx = null;
     SPL._loaded = null;
     SPL._sig = null;
-    LIVE.view = "splat";
     pollFF();
   }
   window.openFFInRoam = openFFInRoam;
@@ -1746,7 +1690,7 @@ setInterval(pollSplat, 5000);
     drawLiveChart();
   });
 
-  pollState(); pollPreview(); pollLog(); pollSplat(); loadEval(); renderLive();
+  pollState(); pollPreview(); pollLog(); pollSplat(); loadEval(); renderLive(); renderRoam();
   /* 松手回弹：按下由 CSS :active 收到 .94，松开后给一次 --bounce 动画，
      让按钮弹过 1 再落定。连点同一个按钮时先摘类再强制重排，动画才会重播 */
   var BOUNCE_SEL = ".btn, .dock > a, .dock > .tab";

@@ -4184,3 +4184,20 @@ body {
 .cmpStep[data-state="skipped"] b { text-decoration: line-through; }
 .cmpVals { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin: 0 0 var(--s4); }
 .cmpVals .figtile dd { font-size: 12.5px; }
+
+/* ---- 漫游页签（2026-12-15）：只放可漫游的 3DGS 舞台，指标/曲线都在「评测」页 ----
+   liveCtl 去掉「漫游」按钮后剩 3 列；splat 舞台从小图位置搬到本页的大画布。 */
+.roamstage { position: relative; border-radius: var(--r-sub); overflow: hidden; background: var(--stage); aspect-ratio: 16 / 10; }
+.roamstage canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; cursor: grab; outline: none; }
+.roamstage .efill { position: absolute; inset: 0; padding: 0 24px; text-align: center; }
+.roamnav { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.roamnav input[type="range"] { flex: 1; min-width: 0; }
+.roamstep { font-size: 11.5px; color: var(--faint); white-space: nowrap; }
+#liveCtl { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* 评测页现在两张卡：#eval + #live（实时评测）。原来「单卡吃满剩余高度」的设定会把两张卡各压成一半，
+   改成自然高度的纵向滚动，图表给固定高度。 */
+.pane[data-pane="eval"].is-on { display: block; }
+.pane[data-pane="eval"] > .eval { margin-bottom: 16px; }
+.pane[data-pane="eval"] .evalbody { flex: initial; grid-template-rows: auto; align-items: start; }
+.pane[data-pane="eval"] .evalchart { height: 360px; }
+.pane[data-pane="eval"] .evalside { overflow: visible; }

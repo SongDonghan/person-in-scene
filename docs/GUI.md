@@ -1369,3 +1369,14 @@ cd nerf-scene-demo
 - 回填：`brush_live.py --run outputs/_runs/20261215-231554_brush` → 6 步（500…3000）PSNR 16.29 / 18.13 / 18.86 / 19.47 / 19.73 / 20.06 dB（每步 96 张留出视角），并把 psnr 与 psnr_history 补进该 run 的 `status.json`。页面反映：实时区块曲线 500→3000、顶部卡片 PSNR 20.06。
 - 验收：短训自测 run（tanks_train 800 步、eval-every 200、`.tmp/brush-live-test2.log`）训练中写 4 条 `views=96` 的记录，PSNR 13.324 / 15.128 / 16.426 / 17.134 dB，`status.json` psnr=17.134 / psnr_history 4 条；自测 run 已挪到 `.tmp/selftest-runs/`，最新 run 仍是 `20261215-231554_brush`。截图 `.tmp/brush-live-final.png`。
 - 未做：BL-PSNR（要逐帧 FFT，暂 null）、SSIM/LPIPS 未进在线曲线；2026-12-14 两轮 360_room 历史 run 还没回填。
+
+## 49. 「漫游」与「评测」拆开：漫游页只放可漫游的 3DGS 舞台（2026-12-15 夜）
+
+- 用户指正（2026-12-15）：原「漫游」页签里只有一堆实时评测数据，「正常来说漫游页会显示一个可以用来漫游的东西，数据应该写在评测页」——「你把漫游和评测混为一谈了」。§48 的 `#live` 整块（曲线 + 留出图 + 指标 + 列表）被搬去「评测」页。
+- `scripts/gui/index.html`（`style.css?v=144→145`、`app.js?v=76→77`、`numflow.js?v=3→4`）：
+  - `#pane-roam` → `<section class="roam card" id="roam">`：`#roamMeta` + `.roamstage`（`#roamSplatCanvas` 画布、`#roamEmpty`、`#roamSplatCtl` 漫游/轨道 + `#splatSpeed`、`#splatHint`）+ `.roamnav`（`#roamPrev` / `#roamRange` / `#roamNext` / `#roamStepText`）。只留一个能拖能走的高斯舞台。
+  - `#live`（实时评测卡）移到 `#pane-eval` 的 `#eval` 之后：`#live` 去掉 splat 相关节点（`liveSplatCanvas/liveSplatCtl/liveSplatEmpty`），`liveCtl` 只留三键（跨视角 / 几何 / 点云）→ CSS `#liveCtl{grid-template-columns:repeat(3,minmax(0,1fr))}`。
+- `scripts/gui/app.js`：`SVIEW` 改绑 `roamSplatCanvas`；`Panes.onShow("roam")` 改调 `renderRoam()`；新增 `renderRoam()` —— 有 `SPL.steps` 就显示舞台与版本滑条并 `SVIEW.load(...)`；没有就只写空态文案（`还没有导出可漫游的高斯 —— 当前 3000 / 90000 步`、`roamMeta=等第一次导出`）。删除 `liveSplatMode()` 和 `renderLive()` 里的 splat 分支；`livePrev/liveNext/liveRange` 只改 `LIVE.idx`；`pollSplat/pollFF` 末尾改调 `renderRoam()`，不再把 `LIVE.view` 自动切成 splat；`openFFInRoam` 不再设 `LIVE.view`。
+- `scripts/gui/style.css` 尾部：`.roamstage{position:relative;border-radius:var(--r-sub);overflow:hidden;background:var(--stage);aspect-ratio:16/10}`、`.roamstage canvas` 绝对铺满、`.roamnav` 一行 flex 滑条、`.roamstep` 小字 nowrap。评测页有两张卡后不能再沿用「单卡吃满剩余高度」的 flex column：`.pane[data-pane="eval"].is-on{display:block}`、`.eval{margin-bottom:16px}`、`.evalbody{flex:initial;grid-template-rows:auto;align-items:start}`、`.evalchart{height:360px}`、`.evalside{overflow:visible}`。注意整个页面的滚动容器是 `main#top.main`，不是 document。
+- numflow.js 的一个 bug 这次被重设文本的读数触发：外部 `textContent = ...` 之后 `.num` 节点里只剩一个文本节点，但 `sameShape` 只看状态里的 `st.cols`，误判为同形走「只改滚动条」更新 → 第一个 fixed 字符（「第」）把整串设成首字。修：`sameShape` 必须同时满足 `node.children.length === chars.length`，否则整块重建。
+- 验收（2026-12-15 深夜）：临时把 12-14 的 room-1297 run 变最「新」（挪走 231554 run、前移 134744 status.json mtime）→ reload 切「漫游」：大舞台载入 3DGS，滑条「上一版/下一版」、「第 30000 步 · 400000 高斯」、「共 10 次导出」正确（`.tmp/split-roam-with-data.png` / `.tmp/split-roam-with-data-nav2.png`）；再还原（mtime 回 12-14 14:23:47，run 挪回）→ 空态 `.tmp/split-roam-restored.png`，`/api/state` 回到 brush-tanks_train 20.063。评测页两张卡正常：`.tmp/split-eval-fixed-top.png` / `.tmp/split-eval-fixed-mid.png` / `.tmp/split-eval-final-top.png`。

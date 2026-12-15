@@ -39,7 +39,9 @@
     const st = state.get(node);
     const chars = [...text];
     const prevDigits = st ? st.cols.filter((c) => !c.fixed).map((c) => c.digit) : null;
-    const sameShape = st && st.cols.length === chars.length && chars.every((ch, i) => (isDigit(ch) ? !st.cols[i].fixed : st.cols[i].fixed));
+    // 外部若用 textContent 重设过，DOM 只剩一个文本节点、滚动列已丢；此时必须重建，
+    // 不能按“同形”走只改 strip 的更新路径（否则第 1 个 fixed 格会把整串文本改成首字符）。
+    const sameShape = st && node.children.length === chars.length && st.cols.length === chars.length && chars.every((ch, i) => (isDigit(ch) ? !st.cols[i].fixed : st.cols[i].fixed));
     if (!sameShape) {
       // 结构变了（位数、符号位置）：整块重建，首次直接落位
       node.textContent = "";

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>场景工作台 · person-in-scene</title>
 <meta name="description" content="在本地浏览器里启动、监控并回看 person-in-scene 的 3D 重建训练。" />
-<link rel="stylesheet" href="/style.css?v=144" />
+<link rel="stylesheet" href="/style.css?v=145" />
 <link rel="stylesheet" href="/themes.css?v=3">
 <link rel="stylesheet" href="/silk.css?v=6">
 </head>
@@ -108,48 +108,26 @@
     </div>
 
     <div class="pane" data-pane="roam" id="pane-roam">
-    <section class="eval card livecard" id="live" aria-label="实时">
+    <section class="roam card" id="roam" aria-label="漫游">
       <div class="evalhead">
-        <h2>实时</h2>
-        <span class="evalmeta num" id="liveMeta"></span>
+        <h2>漫游</h2>
+        <span class="evalmeta num" id="roamMeta"></span>
       </div>
-      <div class="evalbody" id="liveBody">
-        <div class="evalchart"><canvas id="liveChart"></canvas></div>
-        <aside class="evalside">
-          <div class="evalshot" id="liveShot">
-            <img id="liveImg" alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" />
-            <canvas id="livePcCanvas" hidden></canvas>
-            <canvas id="liveSplatCanvas" hidden></canvas>
-            <p class="efill" id="liveCloudEmpty" hidden></p>
-            <p class="efill" id="liveSplatEmpty" hidden></p>
-            <div class="splatctl" id="liveSplatCtl" hidden>
-              <button class="btn is-on" type="button" data-sm="fly">漫游</button>
-              <button class="btn" type="button" data-sm="orbit">轨道</button>
-              <span class="splatspd num" id="splatSpeed"></span>
-            </div>
-            <p class="splathint" id="splatHint" hidden>鼠标拖动看四周；W/A/S/D 平移，Q/E 升降，Shift 加速，滚轮调速，F 复位</p>
-          </div>
-          <div class="pcctl" id="liveCtl" hidden>
-            <button class="btn" type="button" data-lv="splat">漫游</button>
-            <button class="btn is-on" type="button" data-lv="view">跨视角</button>
-            <button class="btn" type="button" data-lv="geo">几何</button>
-            <button class="btn" type="button" data-lv="cloud">点云</button>
-          </div>
-          <div class="pcctl" id="livePcCtl" hidden>
-            <button class="btn is-on" type="button" data-lp="both">叠合</button>
-            <button class="btn" type="button" data-lp="pred">预测</button>
-            <button class="btn" type="button" data-lp="gt">真值</button>
-            <button class="btn" type="button" data-lp="err">误差</button>
-          </div>
-          <dl class="evalfigs" id="liveFigs"></dl>
-          <ul class="evallist" id="liveList"></ul>
-          <p class="evalnote" id="liveNote" hidden></p>
-          <div class="evalnav" id="liveNav">
-            <button class="btn" id="livePrev" type="button">上一个</button>
-            <input id="liveRange" type="range" min="0" max="0" value="0" />
-            <button class="btn" id="liveNext" type="button">下一个</button>
-          </div>
-        </aside>
+      <div class="roamstage" id="roamStage">
+        <canvas id="roamSplatCanvas" tabindex="0"></canvas>
+        <p class="efill" id="roamEmpty" hidden></p>
+        <div class="splatctl" id="roamSplatCtl" hidden>
+          <button class="btn is-on" type="button" data-sm="fly">漫游</button>
+          <button class="btn" type="button" data-sm="orbit">轨道</button>
+          <span class="splatspd num" id="splatSpeed"></span>
+        </div>
+        <p class="splathint" id="splatHint" hidden>鼠标拖动看四周；W/A/S/D 平移，Q/E 升降，Shift 加速，滚轮调速，F 复位</p>
+      </div>
+      <div class="roamnav" id="roamNav" hidden>
+        <button class="btn" id="roamPrev" type="button">上一版</button>
+        <input id="roamRange" type="range" min="0" max="0" value="0" />
+        <button class="btn" id="roamNext" type="button">下一版</button>
+        <span class="roamstep num" id="roamStepText"></span>
       </div>
     </section>
 
@@ -192,6 +170,44 @@
         </aside>
       </div>
     </section>
+
+
+    <section class="eval card livecard" id="live" aria-label="实时评测">
+      <div class="evalhead">
+        <h2>实时评测</h2>
+        <span class="evalmeta num" id="liveMeta"></span>
+      </div>
+      <div class="evalbody" id="liveBody">
+        <div class="evalchart"><canvas id="liveChart"></canvas></div>
+        <aside class="evalside">
+          <div class="evalshot" id="liveShot">
+            <img id="liveImg" alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" />
+            <canvas id="livePcCanvas" hidden></canvas>
+            <p class="efill" id="liveCloudEmpty" hidden></p>
+          </div>
+          <div class="pcctl" id="liveCtl" hidden>
+            <button class="btn is-on" type="button" data-lv="view">跨视角</button>
+            <button class="btn" type="button" data-lv="geo">几何</button>
+            <button class="btn" type="button" data-lv="cloud">点云</button>
+          </div>
+          <div class="pcctl" id="livePcCtl" hidden>
+            <button class="btn is-on" type="button" data-lp="both">叠合</button>
+            <button class="btn" type="button" data-lp="pred">预测</button>
+            <button class="btn" type="button" data-lp="gt">真值</button>
+            <button class="btn" type="button" data-lp="err">误差</button>
+          </div>
+          <dl class="evalfigs" id="liveFigs"></dl>
+          <ul class="evallist" id="liveList"></ul>
+          <p class="evalnote" id="liveNote" hidden></p>
+          <div class="evalnav" id="liveNav">
+            <button class="btn" id="livePrev" type="button">上一个</button>
+            <input id="liveRange" type="range" min="0" max="0" value="0" />
+            <button class="btn" id="liveNext" type="button">下一个</button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
 
     </div>
 
@@ -276,9 +292,9 @@
 <script src="/source.js?v=14"></script>
 <script src="/dock.js?v=2"></script>
 <script src="/glass.js?v=4"></script>
-<script src="/app.js?v=76"></script>
+<script src="/app.js?v=77"></script>
 <script src="/theme.js?v=3"></script>
 <script src="/silk.js?v=4"></script>
-<script src="/numflow.js?v=3"></script>
+<script src="/numflow.js?v=4"></script>
 </body>
 </html>

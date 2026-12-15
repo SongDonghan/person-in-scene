@@ -3764,7 +3764,8 @@ orbit.zoom = Math.max(0.8, norm(vecSub(fly.pos, c)) / Math.max(r, 1e-6));
 - **日志令牌是暗色专用**：themes.css 的亮色块从暗色模板复制，log-bg/log-ink 仍是「深底浅字」。亮色基线必须把这两枚一起覆盖（只改文字色不够 —— 面板底色在亮色下已经是透明的，白字直接落在浅底上）。判定方法：在亮色下取 .log pre 的 computed color，若接近 rgb(255,…) 就是中招。
 - 对比下限统一抬到 `--muted` 80%、`--faint` 68%，并加厚内容面不透明度、压低亮色丝绸振幅，三件事一起做才压得住背景。
 
+**七、「漫游 / 评测」页签分工（2026-12-15）**
 
-
-
-
+- 漫游页不再放数据块：`#pane-roam` 只剩 `#roam` 舞台（`roamSplatCanvas` + 版本滑条），`#live` 实时评测整块移到 `#eval` 之后。`Panes.onShow("roam")` → `renderRoam()`，`pollSplat/pollFF` 末尾也调它，不再切 `LIVE.view`。
+- 评测页有两张卡后，「单卡吃满剩余高度」的 flex column 会把两张各压一半：改为 block 自然流 + `.evalchart{height:360px}`；滚动容器是 `main#top.main` 而不是 window。
+- numflow：外部 `textContent=` 重设后 DOM 结构已被打散，`sameShape` 必须再加 `node.children.length === chars.length`；否则「第 30000 步 · 400000 高斯」会被 first-fixed 写回成只剩「第」。
