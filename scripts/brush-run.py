@@ -152,6 +152,10 @@ def main() -> int:
                     help="默认取总步数的 1/10（最少 500）")
     ap.add_argument("--max-splats", type=int, default=1500000,
                     help="高斯上限；8 GB 显存下 1.5 M 是实测安全线")
+    ap.add_argument("--growth-stop-iter", type=int, default=None,
+                    help="致密化停止步；不填 = 总步数的一半（Brush 自带默认 15000 是绝对步数，不随总步数变）")
+    ap.add_argument("--eval-split-every", type=int, default=8,
+                    help="每 N 张留 1 张做评测；默认 8（Brush 自带默认 3 会留出 1/3 的图）")
     ap.add_argument("--echo", action="store_true")
     args = ap.parse_args()
 
@@ -171,6 +175,12 @@ def main() -> int:
     # 否则短训时 GUI 在前几分钟完全没有画面，看起来像没启动。
     eval_every = args.eval_every or max(100, min(500, args.iters // 40))
     export_every = max(1000, args.iters // 10)
+    # 致密化停止步：Brush 的 --growth-stop-iter 默认 15000（绝对步数，不跟 --total-steps 走）。
+    # 总步数拉到 90000 时它会在 1/6 处停止长高斯 → 后面 PSNR 卡墙（2026-12-16 实测）。
+    growth_stop = args.growth_stop_iter or max(1000, args.iters // 2)
+    if growth_stop > args.iters:
+        print("[提示] 增长停止步 %d 超过总步数，按 %d 处理" % (growth_stop, args.iters))
+        growth_stop = args.iters
 
     exe = ROOT / "tools" / "brush" / "brush_app.exe"
     if not exe.exists():
@@ -188,10 +198,13 @@ def main() -> int:
         "--export-path", str(run_dir),
         "--export-name", "export_{iter}.ply",
         "--max-splats", str(args.max_splats),
+        "--growth-stop-iter", str(growth_stop),
+        "--eval-split-every", str(args.eval_split_every),
     ]
     base = {"model": "brush", "data": str(args.data).replace("\\", "/"),
             "iters": args.iters, "experiment": exp, "run_dir": str(run_dir),
-            "log_path": str(log_path), "cmd": cmd}
+            "log_path": str(log_path), "cmd": cmd,
+            "growth_stop_iter": growth_stop, "eval_split_every": args.eval_split_every}
 
     started = time.time()
     write_status(status_path, snapshot("starting", step=0, total=args.iters,
@@ -201,8 +214,8 @@ def main() -> int:
     print("[命令] %s" % " ".join(cmd))
 
     log = log_path.open("w", encoding="utf-8", errors="replace")
-    log.write("[brush] 总步数 %d，评测间隔 %d，导出间隔 %d\n"
-              % (args.iters, eval_every, export_every))
+    log.write("[brush] 总步数 %d，致密化停止 %d 步，评测间隔 %d，留出间隔每 %d 张，导出间隔 %d\n"
+              % (args.iters, growth_stop, eval_every, args.eval_split_every, export_every))
     log.write("[brush] Brush 在非 tty 下不输出 loss，进度按 eval/export 产物步数推断\n")
     log.flush()
     proc = subprocess.Popen(cmd, cwd=str(ROOT), stdout=subprocess.DEVNULL,

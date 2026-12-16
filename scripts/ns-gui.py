@@ -2946,14 +2946,35 @@ class Handler(BaseHTTPRequestHandler):
                 if model == "brush":
                     cmd = [PY, ROOT / "scripts" / "brush-run.py",
                            "--data", data, "--iters", str(iters),
-                           "--experiment-name", exp,
-                           "--max-resolution", str(int(640 * res))]
+                           "--experiment-name", exp]
+                    # 最大分辨率：GUI 传的是「最大分辨率 × 分辨率缩放」后的最终像素宽；
+                    # 不传（0）走老口径 640 × res。
+                    mr = int(body.get("max_resolution") or 0)
+                    if mr:
+                        if mr < 128 or mr > 4096:
+                            return {"error": "最大分辨率要在 128–4096 之间"}
+                        cmd += ["--max-resolution", str(mr)]
+                    else:
+                        cmd += ["--max-resolution", str(int(640 * res))]
                     # 高斯上限：只有 Brush 有 --max-splats；不填（0）= 用启动器默认 1500000。
                     ms = int(body.get("max_splats") or 0)
                     if ms:
                         if ms < 10000 or ms > 4000000:
                             return {"error": "高斯上限要在 10000–4000000 之间（8 GB 显存建议 ≤ 1500000）"}
                         cmd += ["--max-splats", str(ms)]
+                    # 致密化停止步：0 = 启动器自动取总步数的一半。Brush 自带 15000 是绝对步数，
+                    # 总步数一长（90000）就在 1/6 处停止长高斯 → PSNR 卡墙。
+                    gs = int(body.get("growth_stop_iter") or 0)
+                    if gs:
+                        if gs < 100 or gs > iters:
+                            return {"error": "增长停止步要在 100–%d 之间（0 = 自动取总步数一半）" % iters}
+                        cmd += ["--growth-stop-iter", str(gs)]
+                    # 评测留出间隔：Brush 默认 3（留 1/3 的图），改成 8 后训练视图更多。
+                    es = int(body.get("eval_split_every") or 0)
+                    if es:
+                        if es < 2 or es > 50:
+                            return {"error": "评估留出间隔要在 2–50 之间（Tanks & Trucks 惯例 8）"}
+                        cmd += ["--eval-split-every", str(es)]
                 else:
                     cmd = [PY, ROOT / "scripts" / "mininerf-run.py",
                            "--data", data, "--iters", str(iters),

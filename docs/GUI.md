@@ -1389,3 +1389,12 @@ cd nerf-scene-demo
 - 版本：`index.html` 的 `app.js?v=77→78`（html 自身 no-store 不需 ?v）。
 - 验收（8502 临时实例，未动 8501 用户自己起的服务）：`.tmp/maxsplats-form3.png` 表单；截获的 `/api/start` body：brush → `max_splats:800000`，splatfacto → `0`；`max_splats=5` → 报错「高斯上限要在 10000–4000000 之间（8 GB 显存建议 ≤ 1500000）」。**改 `.py` 必须重启 GUI 服务**，只刷新页面旧进程不认新参数。
 - 未改：`comp-pack.py` 600000（点云兜底档）、`brush-to-comp.py` 1500000（comp 页全量实测 778,960）、`brush-render-video.py` 900000（视频渲染另说）。
+
+## 51. Brush 的三个默认值坑：致密化停止步 / 评估留出间隔 / 最大分辨率（2026-12-16）
+
+- 起因：用户问「PSNR 为什么卡在 24.6 不上涨」。查 `brush_app.exe --help`：`--growth-stop-iter` 默认 **15000（绝对步数，不随 `--total-steps` 变）**；`brush-run.py` 没传 → 90000 步的 run 从 15000 步起不再致密化。实测 `outputs/_runs/20261216-102537_brush`：高斯 9,000 步 442,255 → 18,000 步 692,902 → 45,000 步 724,885（基本停长），PSNR 15,000 步 24.29 → 45,000 步 24.67（+0.38 dB / 30,000 步）。不是 `--max-splats` 到顶（只用了 72 万 / 150 万）。
+- `scripts/brush-run.py`：新增 `--growth-stop-iter`（不传 = `max(1000, iters // 2)`，超过 iters 截到 iters）、`--eval-split-every`（默认 8，原写死 3）。cmd 追加这两个参数；`status.json` 的 `base` 里记 `growth_stop_iter` / `eval_split_every`；train.log 首行打印「致密化停止 N 步，评测间隔，留出间隔每 N 张」。
+- `scripts/ns-gui.py do_start` 的 brush 分支：读 `growth_stop_iter`（0=自动，100–iters 否则报错）、`eval_split_every`（2–50）、`max_resolution`（128–4096；GUI 传的是乘过缩放的最终像素宽，缺省仍 640×res_scale）。
+- `scripts/gui/index.html`：模型选 brush 时显示两行 `.brushOnly`：`#fGrowth` 增长停止步（默认 0，占位「自动 = 迭代的一半」）、`#fSplit` 评估留出间隔（3/5/**8**/10，默认 8）、`#fMaxRes` 最大分辨率（默认 640），连同原 `#fMax` 高斯上限。`app.js?v=78→79` 的 `applyModelRules()` 统一改 `document.querySelectorAll(".brushOnly")` 的 hidden；开训 body 多了 `growth_stop_iter`、`eval_split_every`、`max_resolution`（= fMaxRes × fRes）。
+- 验收（**不实际开训**）：8502 临时实例（新代码）→ 模型切 brush：两行 brushOnly 显示、默认 0 / 8 / 640；拦截 `/api/start` 的 body：`{max_splats:1500000, growth_stop_iter:0, eval_split_every:8, max_resolution:640}`；用非法值打 `/api/start`：growth 999999 → 「增长停止步要在 100–30000 之间…」、split 1 → 「评估留出间隔要在 2–50 之间…」、max_resolution 99999/100 → 「最大分辨率要在 128–4096 之间」；未产生新 run 目录。py_compile / node --check 通过。截图 `.tmp/brush-options-form.png`。
+- 没做：没有用新参数复测（用户说不要直接复测）；正在跑的 `20261216-102537_brush`（旧参数）未动。生效要重启 8501 服务。

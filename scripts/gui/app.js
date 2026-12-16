@@ -1413,8 +1413,10 @@
     var model = $("fModel").value;
     var sel = $("fData");
     var note = $("fNote");
-    // 高斯上限只有 Brush 的 --max-splats 能调；别的模型没有这个开关，直接藏起来免得误填。
-    if ($("fMaxWrap")) $("fMaxWrap").hidden = model !== "brush";
+    // Brush 专属参数（高斯上限 / 增长停止步 / 评估留出间隔 / 最大分辨率）整行藏在 .brushOnly 里。
+    Array.prototype.forEach.call(document.querySelectorAll(".brushOnly"), function (el) {
+      el.hidden = model !== "brush";
+    });
     var usable = [];
     Array.prototype.forEach.call(sel.options, function (o) {
       var cap = CAPS[o.value];
@@ -1579,7 +1581,11 @@
       all_frames: $("fAll").checked,
       live: $("fLive").checked,
       preview_every: Number($("fPrev").value) || 500,
-      max_splats: $("fModel").value === "brush" ? (Number($("fMax").value) || 0) : 0
+      max_splats: $("fModel").value === "brush" ? (Number($("fMax").value) || 0) : 0,
+      growth_stop_iter: $("fModel").value === "brush" ? (Number($("fGrowth").value) || 0) : 0,
+      eval_split_every: $("fModel").value === "brush" ? (Number($("fSplit").value) || 8) : 0,
+      max_resolution: $("fModel").value === "brush"
+        ? Math.round((Number($("fMaxRes").value) || 640) * (Number($("fRes").value) || 1)) : 0
     };
     post("/api/start", body).then(function (r) {
       if (r.error) return toast(r.error);

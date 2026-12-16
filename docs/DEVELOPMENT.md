@@ -3775,3 +3775,9 @@ orbit.zoom = Math.max(0.8, norm(vecSub(fly.pos, c)) / Math.max(r, 1e-6));
 - 漫游页的「400000 高斯」不是模型数量：`brush_splat.py --max-points` 默认 400000，`splat_step_convert` 没传 → export 的 778,960 个高斯被随机抽到 40 万。**沉默的默认值会把「缓存上限」伪装成「模型规模」**；凡是页面要显示数量，缓存里就得带上产生它的口径（这里存 `max_points:0` 表示全量），缓存判定也要比较它。
 - 改为全量（0=不抽稀），旧缓存因缺 `max_points==0` 自动过期重转。`新建` 页 brush 专属的「高斯上限」输入 → `/api/start` 的 `max_splats` → `--max-splats`（10000–4000000，默认 1500000）；非 brush 不发。8 GB 显存安全线仍是 1500000。
 - 改 Python 路由/启动器必须重启服务；静态资源靠 `?v=` 刷新。
+
+**九、Brush PSNR 墙：`--growth-stop-iter` 默认 15000 是绝对步数（2026-12-16）**
+
+- Brush `--growth-stop-iter` 默认 15000，不随 `--total-steps` 缩放；总步数 90000 时在 1/6 处就停止致密化（count 442k@9k → 693k@18k → 725k@45k；PSNR 24.29@15k → 24.67@45k）。`--max-splats` 未到顶（72.5 万 / 150 万）。
+- 对策默认：`brush-run.py --growth-stop-iter` 不传取总步数一半；`--eval-split-every` 由写死 3 改默认 8（251 张留 84 → 留 31，训练视图 167→220）；新建页 brush 专属「增长停止步 / 评估留出间隔 / 最大分辨率」三个输入 → `/api/start` 字段 `growth_stop_iter` / `eval_split_every` / `max_resolution`。
+- 教训：调用外部训练器时，凡是「默认值不随其它参数缩放」的参数都要显式检查（Brush 的 eval-every 默认 1000 我们本来就传了，但 growth-stop-iter 没传）。总步数拉长前先看有没有绝对步数的 stop。
