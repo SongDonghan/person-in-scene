@@ -191,7 +191,6 @@ def main() -> int:
         str(exe), str(data_root),
         "--total-steps", str(args.iters),
         "--max-resolution", str(args.max_resolution),
-        "--eval-split-every", "3",
         "--eval-every", str(eval_every),
         "--eval-save-to-disk",
         "--export-every", str(export_every),
@@ -218,7 +217,10 @@ def main() -> int:
               % (args.iters, growth_stop, eval_every, args.eval_split_every, export_every))
     log.write("[brush] Brush 在非 tty 下不输出 loss，进度按 eval/export 产物步数推断\n")
     log.flush()
-    proc = subprocess.Popen(cmd, cwd=str(ROOT), stdout=subprocess.DEVNULL,
+    # 子进程输出（含参数错误）落盘：以前丢进 DEVNULL，失败时日志里看不到原因。
+    out_path = run_dir / "brush.out.log"
+    out_fh = out_path.open("wb")
+    proc = subprocess.Popen(cmd, cwd=str(ROOT), stdout=out_fh,
                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     base["pid"] = proc.pid
     write_status(status_path, snapshot("running", step=0, total=args.iters,
@@ -294,6 +296,18 @@ def main() -> int:
         pass
     code = proc.wait()
     elapsed = time.time() - started
+    try:
+        out_fh.close()
+    except Exception:
+        pass
+    if code != 0:
+        try:
+            tail = out_path.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-8:]
+            if tail:
+                log.write("[brush] 子进程输出（末 %d 行）：\n  %s\n" % (len(tail), "\n  ".join(tail)))
+                log.flush()
+        except Exception:
+            pass
     if stopped:
         code = -2
     state = "finished" if code == 0 else ("stopped" if code == -2 else "failed")

@@ -3781,3 +3781,4 @@ orbit.zoom = Math.max(0.8, norm(vecSub(fly.pos, c)) / Math.max(r, 1e-6));
 - Brush `--growth-stop-iter` 默认 15000，不随 `--total-steps` 缩放；总步数 90000 时在 1/6 处就停止致密化（count 442k@9k → 693k@18k → 725k@45k；PSNR 24.29@15k → 24.67@45k）。`--max-splats` 未到顶（72.5 万 / 150 万）。
 - 对策默认：`brush-run.py --growth-stop-iter` 不传取总步数一半；`--eval-split-every` 由写死 3 改默认 8（251 张留 84 → 留 31，训练视图 167→220）；新建页 brush 专属「增长停止步 / 评估留出间隔 / 最大分辨率」三个输入 → `/api/start` 字段 `growth_stop_iter` / `eval_split_every` / `max_resolution`。
 - 教训：调用外部训练器时，凡是「默认值不随其它参数缩放」的参数都要显式检查（Brush 的 eval-every 默认 1000 我们本来就传了，但 growth-stop-iter 没传）。总步数拉长前先看有没有绝对步数的 stop。
+- 回归（2026-12-16 11:15）：加 `--eval-split-every` 参数时旧的写死 `"3"` 没删，命令行里出现两次 → clap 拒收 exit 2。子进程 stdout 原为 DEVNULL 所以日志无报错；现写入 `brush.out.log` 并在失败时抄 8 行进 `train.log`。
