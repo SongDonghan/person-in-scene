@@ -5,7 +5,9 @@
 对每个 sentinel 场景取 Brush 最新 run 的最大 eval 目录 / 最大 export：
   1) gsplat 重渲全部相机（960 宽，高按宽高比）拿 depth，eval 帧另存 alpha / RGB
   2) 留出帧 PSNR（我方 gsplat vs 原图 LANCZOS；对照 Brush 自报的 status.psnr）
-  3) 留出帧像素可见性分类（投全部训练相机，深度一致阈值 = 2% × 中位深度）
+  3) 留出帧像素可见性分类（投全部训练相机；深度一致阈值 = 2% × 该点深度 z，
+     相对阈值 —— 2026-12-17 改。旧版固定 tol = 2% × 中位深度在室外远区太紧，
+     会把实际看过的远景判成未观测：treehill 69.1% → 78.7%）
   4) 报：未观测占比 / 未观测区 L1 / alpha 空洞率 / L1 坏像素落在未观测的比例
 
 用法:
@@ -175,9 +177,10 @@ def obs_classify(dataset, cache):
     vtr = vms[tr_idx]
     inv = [np.linalg.inv(vms[i]) for i in ev_idx]
     fx, fy, cx, cy = K[0, 0], K[1, 1], K[0, 2], K[1, 2]
-    # 深度一致阈值：2% × 中位深度（按场景尺度自适应；360_room ≈ 0.08 单位）
+    # 深度一致阈值：相对该点深度 2%（v1 = 固定 2%×中位深度，室外远区太紧，已废）
     med_d = float(np.median(depth[ev_idx][np.isfinite(depth[ev_idx])]))
-    tol = 0.02 * med_d
+    rel_tol = 0.02
+    tol = rel_tol * med_d
     rng = np.random.default_rng(0); N = 3000
     allvis, alll1, allk = [], [], []
     alpha_lo = []
@@ -203,7 +206,7 @@ def obs_classify(dataset, cache):
         ui = np.clip(np.floor(u), 0, W_ - 1).astype(np.int32)
         vi = np.clip(np.floor(v), 0, H_ - 1).astype(np.int32)
         Dt = depth[tr_idx[:, None], vi, ui].astype(np.float32)
-        vis = valid & (np.abs(Dt - zc) < tol) & np.isfinite(Dt) & (Dt > 0.05)
+        vis = valid & (np.abs(Dt - zc) < rel_tol * zc) & np.isfinite(Dt) & (Dt > 0.05)
         allvis.append(vis.sum(0).astype(np.int16))
         alll1.append(l1[k, ys, xs])
         allk.append(k * 1000000 + ys * W_ + xs)
@@ -211,7 +214,7 @@ def obs_classify(dataset, cache):
              k=np.concatenate(allk), tol=tol, med_d=med_d, alpha_lo=np.float32(alpha_lo))
     vis = np.concatenate(allvis); l1s = np.concatenate(alll1)
     m = {
-        "tol": float(tol), "med_depth": float(med_d), "n_samples": int(len(vis)),
+        "tol": float(tol), "rel_tol": rel_tol, "med_depth": float(med_d), "n_samples": int(len(vis)),
         "obs_frac": float((vis >= 1).mean()),
         "alpha_lo_mean": float(np.mean(alpha_lo)),
         "l1_mean": float(l1s.mean()), "l1_med": float(np.median(l1s)),
